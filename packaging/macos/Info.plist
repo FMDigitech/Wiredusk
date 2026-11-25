@@ -4,7 +4,7 @@
 <key>CFBundleName</key><string>Serein</string>
 <key>CFBundleDisplayName</key><string>Serein</string>
 <key>CFBundleIdentifier</key><string>cz.viceverse.serein</string>
-<key>CFBundleExecutable</key><string>serein</string>
+<key>CFBundleExecutable</key><string>wiredusk</string>
 <key>CFBundleIconFile</key><string>Serein.icns</string>
 <key>CFBundleIconName</key><string>Serein</string>
 <key>CFBundlePackageType</key><string>APPL</string>

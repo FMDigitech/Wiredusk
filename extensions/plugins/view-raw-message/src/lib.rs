@@ -9,7 +9,7 @@
  * the terms of the GNU General Public License version 3 or (at your option) any
  * later version. See https://www.gnu.org/licenses/gpl-3.0.html.
  */
-use serein_extension_sdk::{
+use wiredusk_extension_sdk::{
 	AppOutput, Element, MAX_IO_BYTES, MessageActionInvocation, Output, serde_json,
 };
 
@@ -97,12 +97,12 @@ fn handle(input: MessageActionInvocation) -> AppOutput {
 	}
 }
 
-serein_extension_sdk::export!(handle);
+wiredusk_extension_sdk::export!(handle);
 
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use serein_extension_sdk::{dispatch_typed, serde_json};
+	use wiredusk_extension_sdk::{dispatch_typed, serde_json};
 
 	#[test]
 	fn exact_text_and_only_public_ids_cross_the_abi() {
@@ -144,8 +144,8 @@ mod tests {
 	fn long_unicode_messages_stay_within_panel_and_response_limits() {
 		let selected_message = format!("{}🦀{}", "a".repeat(3999), "x".repeat(65_000));
 		let invocation = MessageActionInvocation {
-			invocation: serein_extension_sdk::AppInvocation {
-				invocation: serein_extension_sdk::Invocation {
+			invocation: wiredusk_extension_sdk::AppInvocation {
+				invocation: wiredusk_extension_sdk::Invocation {
 					action: "view-raw".into(),
 					selected_message: Some(selected_message),
 					..Default::default()
@@ -167,8 +167,8 @@ mod tests {
 		}));
 
 		let invocation = MessageActionInvocation {
-			invocation: serein_extension_sdk::AppInvocation {
-				invocation: serein_extension_sdk::Invocation {
+			invocation: wiredusk_extension_sdk::AppInvocation {
+				invocation: wiredusk_extension_sdk::Invocation {
 					action: "view-raw".into(),
 					selected_message: Some("\u{1}".repeat(50_000)),
 					..Default::default()

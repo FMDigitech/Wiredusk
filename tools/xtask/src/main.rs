@@ -293,16 +293,16 @@ fn package() -> Result<(), String> {
 		"--release",
 		"--locked",
 		"-p",
-		"serein",
+		"wiredusk",
 		"--no-default-features",
 	];
 	run(&arguments)?;
 	let root = PathBuf::from("dist");
 	std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
 	let exe = if cfg!(windows) {
-		"serein.exe"
+		"wiredusk.exe"
 	} else {
-		"serein"
+		"wiredusk"
 	};
 	let destination = if cfg!(target_os = "macos") {
 		let app = root.join("Serein.app/Contents");
@@ -529,7 +529,7 @@ fn main() -> ExitCode {
 					])
 				})
 				.and_then(|_| run(&["test", "--workspace", "--locked"]))
-				.and_then(|_| run(&["check", "-p", "serein", "--no-default-features", "--locked"]))
+				.and_then(|_| run(&["check", "-p", "wiredusk", "--no-default-features", "--locked"]))
 				.and_then(|_| policy()),
 			"policy" => policy(),
 			"licenses" => licenses(),

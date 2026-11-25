@@ -167,7 +167,7 @@ refresh rate. Upstream tracks the symptom as
 
 On Wayland, `Clipboard::get_image` first reads `image/png` through the patched smithay-clipboard
 (32 MiB read, 64 MiB decode allocation) before falling back to arboard; see
-`vendor/smithay-clipboard/SEREIN-PATCH.md`. Empty clipboard text counts as absent so image paste
+`vendor/smithay-clipboard/WIREDUSK-PATCH.md`. Empty clipboard text counts as absent so image paste
 can fall back, and image copies log success only on success. Other platform input behavior is
 inherited from the pinned upstream revision.
 

@@ -2160,11 +2160,11 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
- "serein-extension-sdk",
  "thiserror 2.0.20",
  "url",
  "wasmi",
  "wat",
+ "wiredusk-extension-sdk",
 ]
 
 [[package]]
@@ -6390,63 +6390,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "serein"
-version = "0.1.0"
-dependencies = [
- "arboard",
- "client-core",
- "cpal",
- "diagnostics",
- "discord-api",
- "discord-gateway",
- "discord-protocol",
- "discord-voice",
- "eframe",
- "egui-winit",
- "extensions",
- "find-msvc-tools",
- "fontique 0.11.1",
- "futures-util",
- "getrandom 0.4.3",
- "image",
- "local-store",
- "log",
- "md4",
- "model",
- "opus2",
- "platform",
- "png",
- "qrcodegen",
- "rasterlottie",
- "resvg",
- "rtrb",
- "semver",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "symphonia",
- "test-support",
- "time",
- "tokio",
- "tokio-tungstenite",
- "ui",
- "url",
- "winit",
- "wreq",
- "zeroize",
- "zip",
-]
-
-[[package]]
-name = "serein-extension-sdk"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "url",
-]
-
-[[package]]
 name = "servo_arc"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9014,6 +8957,63 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "23b97319f7b8343df12cc98938e5c3eb436064524c8d2b4e30a1d3a36eecdf81"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "wiredusk"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "client-core",
+ "cpal",
+ "diagnostics",
+ "discord-api",
+ "discord-gateway",
+ "discord-protocol",
+ "discord-voice",
+ "eframe",
+ "egui-winit",
+ "extensions",
+ "find-msvc-tools",
+ "fontique 0.11.1",
+ "futures-util",
+ "getrandom 0.4.3",
+ "image",
+ "local-store",
+ "log",
+ "md4",
+ "model",
+ "opus2",
+ "platform",
+ "png",
+ "qrcodegen",
+ "rasterlottie",
+ "resvg",
+ "rtrb",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "symphonia",
+ "test-support",
+ "time",
+ "tokio",
+ "tokio-tungstenite",
+ "ui",
+ "url",
+ "winit",
+ "wreq",
+ "zeroize",
+ "zip",
+]
+
+[[package]]
+name = "wiredusk-extension-sdk"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "url",
 ]
 
 [[package]]

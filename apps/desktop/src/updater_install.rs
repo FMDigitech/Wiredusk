@@ -179,7 +179,7 @@ fn installation() -> Result<PathBuf, String> {
 			.and_then(Path::parent)
 			.and_then(Path::parent)
 			.ok_or("Run the installed Serein.app to install updates.")?;
-		if exe.file_name().is_none_or(|name| name != "serein")
+		if exe.file_name().is_none_or(|name| name != "wiredusk")
 			|| exe
 				.parent()
 				.and_then(Path::file_name)
@@ -198,7 +198,7 @@ fn installation() -> Result<PathBuf, String> {
 		let root = exe
 			.parent()
 			.ok_or("Cannot locate the installed application folder.")?;
-		if exe.file_name().is_none_or(|name| name != "serein.exe")
+		if exe.file_name().is_none_or(|name| name != "wiredusk.exe")
 			|| !root.join("THIRD_PARTY_NOTICES.md").is_file()
 			|| !root.join("licenses").is_dir()
 		{
@@ -705,7 +705,7 @@ pub(super) fn unpack(
 	}
 	if cfg!(target_os = "macos") {
 		if !destination
-			.join("Serein.app/Contents/MacOS/serein")
+			.join("Serein.app/Contents/MacOS/wiredusk")
 			.is_file()
 		{
 			return Err("The update does not contain Serein.app.".into());
@@ -1047,13 +1047,13 @@ pub(super) fn debug_check() -> Result<(), String> {
 			return Err(format!("Archive path validation accepted {path}"));
 		}
 	}
-	if safe_path("Serein.app/Contents/MacOS/serein").is_err() {
+	if safe_path("Serein.app/Contents/MacOS/wiredusk").is_err() {
 		return Err("Valid archive path rejected.".into());
 	}
 	let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
 	writer
 		.start_file(
-			"Serein.app/Contents/MacOS/serein",
+			"Serein.app/Contents/MacOS/wiredusk",
 			zip::write::SimpleFileOptions::default(),
 		)
 		.map_err(|_| "Cannot create synthetic ZIP.")?;

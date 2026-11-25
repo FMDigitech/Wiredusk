@@ -12,7 +12,7 @@
  * later version. See https://www.gnu.org/licenses/gpl-3.0.html.
  */
 use serde::{Deserialize, Serialize};
-use serein_extension_sdk::{
+use wiredusk_extension_sdk::{
 	AppAction, AppOutput, Element, HostEffect, MessageActionInvocation, Output,
 };
 use url::Url;
@@ -556,12 +556,12 @@ fn handle(input: MessageActionInvocation) -> AppOutput {
 	}
 }
 
-serein_extension_sdk::export!(handle);
+wiredusk_extension_sdk::export!(handle);
 
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use serein_extension_sdk::{dispatch_typed, serde_json};
+	use wiredusk_extension_sdk::{dispatch_typed, serde_json};
 
 	fn run(value: serde_json::Value) -> AppOutput {
 		let bytes = dispatch_typed(&serde_json::to_vec(&value).unwrap(), handle).unwrap();

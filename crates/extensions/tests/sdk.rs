@@ -1,5 +1,5 @@
 use extensions::{Action, Capability, ExtensionKind, Invocation, Manifest, Output, Surface};
-use serein_extension_sdk as sdk;
+use wiredusk_extension_sdk as sdk;
 
 /// Builds a one-action plugin manifest whose capabilities are those the action's surface needs.
 fn manifest(action: &str, surface: Surface) -> Manifest {
