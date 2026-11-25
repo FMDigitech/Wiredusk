@@ -706,6 +706,29 @@ impl State {
 		}
 		rows.into_iter().take(15).map(|(_, id)| id).collect()
 	}
+	/// Unread direct messages across every conversation that may notify: the badge count of each,
+	/// or one for a conversation known unread without a count. Muted conversations, message
+	/// requests and spam stay out, like the rows of [`Self::unread_directs`], without its limit.
+	pub fn unread_direct_count(&self) -> u32 {
+		self.channels
+			.iter()
+			.filter(|channel| {
+				channel.guild.is_none()
+					&& channel.supports_text()
+					&& !self.message_request_pending(channel.id)
+					&& !self.spam_direct(channel.id)
+					&& self.dm_muted(channel.id) != Some(true)
+			})
+			.map(|channel| {
+				let count = self.unread_count(channel.id);
+				if count == 0 && self.channel_unread(channel) == Some(true) {
+					1
+				} else {
+					count
+				}
+			})
+			.fold(0, u32::saturating_add)
+	}
 	/// Service badge count plus bounded activity observed since that count. Incomplete
 	/// history can undercount; a partial HTTP read can retain a stale service baseline
 	/// until the Gateway count arrives. This is not an exact total unread count.

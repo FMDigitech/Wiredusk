@@ -126,8 +126,9 @@ mod tests {
 	#[test]
 	fn untouched_restore_and_successful_write_settle_without_repaints() {
 		let mut settings = ReadingSettings::default();
+		// Differs from the platform default, which hides the member list on macOS.
 		let value = ReadingPreferences {
-			show_members: false,
+			show_members: !ReadingPreferences::default().show_members,
 			..Default::default()
 		};
 		assert_eq!(settings.restore(Ok(value)), Some(value));

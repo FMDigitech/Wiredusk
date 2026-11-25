@@ -129,6 +129,8 @@ impl MessagingUi {
 			}
 		}
 		let friends = self.guild.is_none() && state.selected.is_none();
+		// Unread direct messages count whether or not the request counts are hidden.
+		let unread = state.unread_direct_count();
 		let requests = if crate::interface_tweaks::on(
 			ui.ctx(),
 			extensions::InterfaceTweak::HiddenRequestCounts,
@@ -182,7 +184,10 @@ impl MessagingUi {
 					}
 					let messages = tab(
 						ui,
-						counted(language.text("posta-messages"), requests.1),
+						counted(
+							language.text("posta-messages"),
+							requests.1.saturating_add(unread),
+						),
 						!friends && self.guild.is_none(),
 					);
 					messages.context_menu(|ui| self.server_menu.all_read_item(ui, state));

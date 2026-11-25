@@ -608,8 +608,15 @@ mod tests {
 		if crate::posta::ENABLED {
 			let messages = crate::i18n::translate("posta-messages");
 			let friends = crate::i18n::translate("friends");
-			let counted = [format!("{messages} · 1"), format!("{friends} · 2")];
-			for (hidden, expected) in [(false, &counted), (true, &[messages, friends])] {
+			// Unread direct messages join the Messages count and stay when requests are hidden.
+			let unread = state.unread_direct_count();
+			assert!(unread > 0, "the fixture has unread direct messages");
+			let counted = [
+				format!("{messages} · {}", 1 + unread),
+				format!("{friends} · 2"),
+			];
+			let uncounted = [format!("{messages} · {unread}"), friends];
+			for (hidden, expected) in [(false, &counted), (true, &uncounted)] {
 				let drawn = drawn(&mut state, hidden);
 				for label in expected {
 					assert!(drawn.iter().any(|(text, _)| text == label));
