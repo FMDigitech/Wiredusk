@@ -4,6 +4,113 @@ use egui::{Button, Color32, RichText, Vec2};
 
 pub(super) const ENABLED: bool = cfg!(target_os = "macos");
 pub(super) const SERVER_WIDTH: f32 = 150.0;
+/// Space between floating panels and between a panel and the window edge.
+pub(super) const GAP: i8 = 8;
+pub(super) const RADIUS: u8 = 12;
+
+/// A floating panel's surface: rounded, on the window backdrop. Callers add their own margins.
+pub(super) fn card(fill: Color32) -> egui::Frame {
+	egui::Frame::new().fill(fill).corner_radius(RADIUS)
+}
+
+/// The backdrop the floating panels sit on, painted under every panel after the title bar.
+pub(super) fn backdrop(ui: &egui::Ui) {
+	ui.painter().rect_filled(
+		ui.available_rect_before_wrap(),
+		0,
+		design::section_surface(
+			ui,
+			design::window_palette(ui).base,
+			design::ImageSection::ServerList,
+		),
+	);
+}
+
+/// An icon beside a short label, highlighted while the panel it controls is open.
+pub(super) fn labeled_toggle(
+	ui: &mut egui::Ui,
+	icon: icons::Icon,
+	label: &str,
+	active: bool,
+	tooltip: &str,
+) -> egui::Response {
+	let colors = design::palette(ui);
+	let color = if active {
+		colors.text_strong
+	} else {
+		colors.muted
+	};
+	let galley =
+		ui.painter()
+			.layout_no_wrap(label.to_owned(), egui::FontId::proportional(13.0), color);
+	let size = Vec2::new(10.0 + 18.0 + 6.0 + galley.size().x + 10.0, 32.0);
+	let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+	if active {
+		ui.painter().rect_filled(rect, 8, colors.selected);
+	} else if response.hovered() || response.has_focus() {
+		ui.painter().rect_filled(rect, 8, colors.hover);
+	}
+	let color = if response.hovered() {
+		colors.text_strong
+	} else {
+		color
+	};
+	icons::paint(
+		ui.painter(),
+		icon,
+		egui::Rect::from_center_size(
+			egui::pos2(rect.left() + 10.0 + 9.0, rect.center().y),
+			Vec2::splat(18.0),
+		),
+		color,
+	);
+	ui.painter().galley(
+		egui::pos2(rect.left() + 34.0, rect.center().y - galley.size().y * 0.5),
+		galley,
+		color,
+	);
+	response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, tooltip));
+	response.on_hover_text(tooltip)
+}
+
+/// A small tab on the edge between two panels that opens or closes the one beyond it.
+pub(super) fn edge_handle(
+	ctx: &egui::Context,
+	id: &'static str,
+	edge: egui::Pos2,
+	icon: icons::Icon,
+	tooltip: &str,
+) -> egui::Response {
+	let colors = design::palette_for(ctx);
+	let size = Vec2::new(22.0, 46.0);
+	egui::Area::new(egui::Id::unique(id))
+		.order(egui::Order::Foreground)
+		.fixed_pos(edge - Vec2::new(size.x * 0.5, size.y * 0.5))
+		.show(ctx, |ui| {
+			let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+			let fill = if response.hovered() || response.has_focus() {
+				colors.selected
+			} else {
+				colors.raised
+			};
+			ui.painter().rect(
+				rect,
+				11,
+				fill,
+				egui::Stroke::new(1.0, colors.border),
+				egui::StrokeKind::Inside,
+			);
+			icons::paint(
+				ui.painter(),
+				icon,
+				egui::Rect::from_center_size(rect.center(), Vec2::splat(14.0)),
+				colors.text_strong,
+			);
+			response
+		})
+		.inner
+		.on_hover_text(tooltip)
+}
 
 impl MessagingUi {
 	pub(super) fn posta_toolbar(
@@ -31,16 +138,21 @@ impl MessagingUi {
 			state.home_request_parts()
 		};
 		egui::Panel::top("posta-toolbar")
-			.exact_size(48.0)
-			.show_separator_line(true)
+			.exact_size(48.0 + f32::from(GAP))
+			.show_separator_line(false)
 			.frame(
-				egui::Frame::new()
-					.fill(design::section_surface(
-						ui,
-						design::window_palette(ui).sidebar,
-						design::ImageSection::TopBar,
-					))
-					.inner_margin(egui::Margin::symmetric(12, 0)),
+				card(design::section_surface(
+					ui,
+					design::window_palette(ui).sidebar,
+					design::ImageSection::TopBar,
+				))
+				.outer_margin(egui::Margin {
+					left: GAP,
+					right: GAP,
+					top: GAP,
+					bottom: 0,
+				})
+				.inner_margin(egui::Margin::symmetric(12, 0)),
 			)
 			.show(ui, |ui| {
 				ui.horizontal_centered(|ui| {
@@ -48,6 +160,25 @@ impl MessagingUi {
 					if ui.available_width() >= 530.0 {
 						ui.label(design::semibold(ui, "Wiredusk", 16.0).color(colors.text_strong));
 						ui.add_space(12.0);
+					}
+					if self.guild.is_some() {
+						let label = language.text(if self.posta_servers_collapsed {
+							"posta-show-servers"
+						} else {
+							"posta-hide-servers"
+						});
+						if icons::toggle(
+							ui,
+							icons::Icon::Servers,
+							30.0,
+							!self.posta_servers_collapsed,
+							&label,
+						)
+						.clicked()
+						{
+							self.posta_servers_collapsed = !self.posta_servers_collapsed;
+						}
+						ui.add_space(4.0);
 					}
 					let messages = tab(
 						ui,
@@ -141,16 +272,21 @@ impl MessagingUi {
 	) {
 		self.rail_cache.sync(state);
 		egui::Panel::left("posta-servers")
-			.exact_size(SERVER_WIDTH)
-			.show_separator_line(true)
+			.exact_size(SERVER_WIDTH + f32::from(GAP))
+			.show_separator_line(false)
 			.frame(
-				egui::Frame::new()
-					.fill(design::section_surface(
-						ui,
-						design::window_palette(ui).base,
-						design::ImageSection::ServerList,
-					))
-					.inner_margin(egui::Margin::same(8)),
+				card(design::section_surface(
+					ui,
+					design::window_palette(ui).sidebar,
+					design::ImageSection::ServerList,
+				))
+				.outer_margin(egui::Margin {
+					left: 0,
+					right: GAP,
+					top: 0,
+					bottom: 0,
+				})
+				.inner_margin(egui::Margin::same(8)),
 			)
 			.show(ui, |ui| {
 				ui.spacing_mut().item_spacing.y = 8.0;

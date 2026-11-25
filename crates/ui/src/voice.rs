@@ -4070,7 +4070,17 @@ impl MessagingUi {
 						} else {
 							egui::Layout::top_down(egui::Align::Min)
 						};
-						ui.with_layout(layout, |ui| {
+						// A centred row has no height of its own: bounded here, it cannot grow to
+						// fill the panel and push the conversation out of view.
+						let row = egui::vec2(
+							ui.available_width(),
+							if wide {
+								CONTROL_HEIGHT.max(38.0)
+							} else {
+								ui.available_height()
+							},
+						);
+						ui.allocate_ui_with_layout(row, layout, |ui| {
 							let details_width = if wide {
 								(ui.available_width() - 330.0).clamp(190.0, 280.0)
 							} else {

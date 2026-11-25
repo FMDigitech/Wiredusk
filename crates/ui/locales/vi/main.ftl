@@ -89,6 +89,9 @@ posta-conversations = Cuộc trò chuyện
 posta-call = Gọi
 posta-call-failed = Cuộc gọi thất bại
 posta-call-connecting = Đang kết nối…
+posta-hide-servers = Ẩn danh sách máy chủ
+posta-show-servers = Hiển thị danh sách máy chủ
+hide-member-list = Ẩn danh sách thành viên
 
 direct-messages = Tin nhắn trực tiếp
 find-conversation = Tìm cuộc trò chuyện

@@ -86,6 +86,9 @@ posta-conversations = Conversazioni
 posta-call = Chiama
 posta-call-failed = Chiamata non riuscita
 posta-call-connecting = Connessione…
+posta-hide-servers = Nascondi elenco server
+posta-show-servers = Mostra elenco server
+hide-member-list = Nascondi elenco membri
 
 direct-messages = Messaggi diretti
 find-conversation = Trova conversazione

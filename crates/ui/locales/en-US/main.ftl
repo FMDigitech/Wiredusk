@@ -89,6 +89,9 @@ posta-conversations = Conversations
 posta-call = Call
 posta-call-failed = Call failed
 posta-call-connecting = Connecting…
+posta-hide-servers = Hide server list
+posta-show-servers = Show server list
+hide-member-list = Hide member list
 
 direct-messages = Direct Messages
 find-conversation = Find conversation

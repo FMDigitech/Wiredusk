@@ -89,6 +89,9 @@ posta-conversations = 대화
 posta-call = 통화
 posta-call-failed = 통화 실패
 posta-call-connecting = 연결 중…
+posta-hide-servers = 서버 목록 숨기기
+posta-show-servers = 서버 목록 표시
+hide-member-list = 멤버 목록 숨기기
 
 direct-messages = 다이렉트 메시지
 find-conversation = 대화 찾기

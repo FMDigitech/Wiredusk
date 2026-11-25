@@ -460,6 +460,8 @@ pub struct MessagingUi {
 	posta_last_server: Option<Id>,
 	posta_last_dm: Option<Id>,
 	posta_server_navigation: bool,
+	/// The server list beside the channels is hidden; the owner toggles it from the toolbar.
+	posta_servers_collapsed: bool,
 	members_narrow_open: bool,
 	/// Only the open member request's revealed prefix; member data stays in the bounded core cache.
 	member_extent: Option<((u64, Id, u64), usize)>,
@@ -3345,7 +3347,26 @@ impl MessagingUi {
 					} else {
 						(icons::Icon::Profile, language.text("show-user-profile"))
 					};
-					if icons::toggle(ui, icon, 32.0, show_members, &label).clicked() {
+					let toggle = if posta::ENABLED
+						&& !direct && profile_recipient.is_none()
+						&& ui.available_width() >= 420.0
+					{
+						let tooltip = language.text(if show_members {
+							"hide-member-list"
+						} else {
+							"show-member-list"
+						});
+						posta::labeled_toggle(
+							ui,
+							icon,
+							&language.text("members"),
+							show_members,
+							&tooltip,
+						)
+					} else {
+						icons::toggle(ui, icon, 32.0, show_members, &label)
+					};
+					if toggle.clicked() {
 						if wide_members {
 							let shown = self.members_preference(state);
 							*shown = !*shown;
@@ -5130,7 +5151,14 @@ impl MessagingUi {
 		egui::Panel::right("dm-profile-pane")
 			.resizable(false)
 			.show_separator_line(false)
-			.exact_size(340.0)
+			.exact_size(
+				340.0
+					+ if posta::ENABLED {
+						f32::from(posta::GAP)
+					} else {
+						0.0
+					},
+			)
 			.frame(
 				egui::Frame::new()
 					.fill(design::section_surface(
@@ -5138,6 +5166,17 @@ impl MessagingUi {
 						fill,
 						design::ImageSection::MessageList,
 					))
+					.corner_radius(if posta::ENABLED { posta::RADIUS } else { 0 })
+					.outer_margin(if posta::ENABLED {
+						egui::Margin {
+							left: 0,
+							right: posta::GAP,
+							top: posta::GAP,
+							bottom: posta::GAP,
+						}
+					} else {
+						egui::Margin::ZERO
+					})
 					.inner_margin(egui::Margin::same(8)),
 			)
 			.show(ui, |ui| {
@@ -5735,24 +5774,35 @@ impl MessagingUi {
 		}
 		// The account footer spans the resizable navigation column.
 		if posta::ENABLED {
+			posta::backdrop(ui);
 			self.posta_toolbar(ui, state, &mut commands);
 		}
-		let rail = if !posta::ENABLED {
-			notifications::RAIL_WIDTH
-		} else if self.guild.is_some() {
-			posta::SERVER_WIDTH
+		let gap = if posta::ENABLED {
+			f32::from(posta::GAP)
 		} else {
 			0.0
 		};
+		let servers_visible =
+			posta::ENABLED && self.guild.is_some() && !self.posta_servers_collapsed;
+		// Everything in the navigation column that is not the resizable channel list.
+		let rail = if !posta::ENABLED {
+			notifications::RAIL_WIDTH
+		} else if servers_visible {
+			gap + posta::SERVER_WIDTH + gap
+		} else {
+			gap
+		};
 		let navigation_id = if !posta::ENABLED {
 			"navigation"
-		} else if self.guild.is_some() {
+		} else if servers_visible {
 			"posta-server-navigation"
+		} else if self.guild.is_some() {
+			"posta-server-navigation-collapsed"
 		} else {
 			"posta-message-navigation"
 		};
-		if posta::ENABLED && self.posta_server_navigation != self.guild.is_some() {
-			self.posta_server_navigation = self.guild.is_some();
+		if posta::ENABLED && self.posta_server_navigation != servers_visible {
+			self.posta_server_navigation = servers_visible;
 			self.reading_sidebar_applied = None;
 		}
 		let sidebar_max = self.prepare_reading_sidebar(ui, navigation_id, rail);
@@ -5761,15 +5811,25 @@ impl MessagingUi {
 		let layered = design::layered_sections(ui);
 		let navigation = egui::Panel::left(navigation_id)
 			.resizable(true)
-			.show_separator_line(!design::has_window_background(ui))
+			.show_separator_line(!design::has_window_background(ui) && !posta::ENABLED)
 			.default_size(rail + f32::from(self.reading_preferences.sidebar_width).min(sidebar_max))
 			.size_range(rail + 190.0..=rail + sidebar_max)
 			.frame(
 				egui::Frame::new()
-					.fill(if layered {
+					.fill(if layered || posta::ENABLED {
 						egui::Color32::TRANSPARENT
 					} else {
 						background.base
+					})
+					.outer_margin(if posta::ENABLED {
+						egui::Margin {
+							left: posta::GAP,
+							right: 0,
+							top: posta::GAP,
+							bottom: posta::GAP,
+						}
+					} else {
+						egui::Margin::ZERO
 					})
 					.inner_margin(0),
 			)
@@ -5780,7 +5840,7 @@ impl MessagingUi {
 						egui::Frame::new()
 							// Over a window image the card's strip continues the channel list;
 							// over desktop transparency it is the rail's material, like the title bar.
-							.fill(if design::has_window_background(ui) {
+							.fill(if posta::ENABLED || design::has_window_background(ui) {
 								design::section_surface(
 									ui,
 									background.sidebar,
@@ -5795,6 +5855,15 @@ impl MessagingUi {
 							} else {
 								egui::Color32::TRANSPARENT
 							})
+							.corner_radius(if posta::ENABLED { posta::RADIUS } else { 0 })
+							.outer_margin(if posta::ENABLED {
+								egui::Margin {
+									top: posta::GAP,
+									..Default::default()
+								}
+							} else {
+								egui::Margin::ZERO
+							})
 							.inner_margin(egui::Margin {
 								left: 8,
 								right: 8,
@@ -5805,7 +5874,7 @@ impl MessagingUi {
 					.show(ui, |ui| self.account_card(ui, state, &mut commands));
 				if !posta::ENABLED {
 					self.notification_rail(ui, state, &mut commands);
-				} else if self.guild.is_some() {
+				} else if servers_visible {
 					self.posta_servers(ui, state, &mut commands);
 				}
 				// The lists sit on their own rounded surface beside the rail, above the card.
@@ -5814,7 +5883,9 @@ impl MessagingUi {
 				let rounded = !design::has_window_background(ui);
 				ui.painter().rect_filled(
 					lists,
-					if rounded {
+					if posta::ENABLED {
+						egui::CornerRadius::same(posta::RADIUS)
+					} else if rounded {
 						egui::CornerRadius {
 							nw: 8,
 							sw: 8,
@@ -5829,7 +5900,7 @@ impl MessagingUi {
 						design::ImageSection::ChannelList,
 					),
 				);
-				if rounded && layered {
+				if rounded && layered && !posta::ENABLED {
 					// No column coat sits under the corners, so the rail's material fills the
 					// notches and the curve still reads from the title bar into the account strip.
 					let notch = design::section_surface(
@@ -5913,7 +5984,9 @@ impl MessagingUi {
 		{
 			commands.push(command);
 		}
-		let wide_members = ui.available_width() >= 720.0;
+		// The floating gaps take room the threshold was never meant to count.
+		let gaps = if servers_visible { 2.0 * gap } else { gap };
+		let wide_members = ui.available_width() + if posta::ENABLED { gaps } else { 0.0 } >= 720.0;
 		if !settings_open
 			&& !self.switcher_frame
 			&& !self.ime_active
@@ -5978,8 +6051,15 @@ impl MessagingUi {
 			};
 			egui::Panel::right("search-pane")
 				.resizable(false)
-				.show_separator_line(!design::has_window_background(ui))
-				.exact_size(width)
+				.show_separator_line(!design::has_window_background(ui) && !posta::ENABLED)
+				.exact_size(
+					width
+						+ if posta::ENABLED {
+							f32::from(posta::GAP)
+						} else {
+							0.0
+						},
+				)
 				.frame(
 					egui::Frame::new()
 						.fill(design::section_surface(
@@ -5987,6 +6067,17 @@ impl MessagingUi {
 							background.sidebar,
 							design::ImageSection::MemberList,
 						))
+						.corner_radius(if posta::ENABLED { posta::RADIUS } else { 0 })
+						.outer_margin(if posta::ENABLED {
+							egui::Margin {
+								left: 0,
+								right: posta::GAP,
+								top: posta::GAP,
+								bottom: posta::GAP,
+							}
+						} else {
+							egui::Margin::ZERO
+						})
 						.inner_margin(egui::Margin::same(12)),
 				)
 				.show(ui, |ui| {
@@ -6039,8 +6130,15 @@ impl MessagingUi {
 			if wide_members {
 				egui::Panel::right("people-pane")
 					.resizable(false)
-					.show_separator_line(!design::has_window_background(ui))
-					.exact_size(240.0)
+					.show_separator_line(!design::has_window_background(ui) && !posta::ENABLED)
+					.exact_size(
+						240.0
+							+ if posta::ENABLED {
+								f32::from(posta::GAP)
+							} else {
+								0.0
+							},
+					)
 					.frame(
 						egui::Frame::new()
 							.fill(design::section_surface(
@@ -6048,6 +6146,17 @@ impl MessagingUi {
 								background.sidebar,
 								design::ImageSection::MemberList,
 							))
+							.corner_radius(if posta::ENABLED { posta::RADIUS } else { 0 })
+							.outer_margin(if posta::ENABLED {
+								egui::Margin {
+									left: 0,
+									right: posta::GAP,
+									top: posta::GAP,
+									bottom: posta::GAP,
+								}
+							} else {
+								egui::Margin::ZERO
+							})
 							.inner_margin(egui::Margin {
 								left: 8,
 								right: 8,
@@ -6077,13 +6186,19 @@ impl MessagingUi {
 			commands.push(state.close_members());
 		}
 		self.reaction_picker.sync(state, state.selected);
-		egui::CentralPanel::default()
+		let central = egui::CentralPanel::default()
 			.frame(
 				egui::Frame::new()
 					.fill(if design::has_section_background(ui) {
 						egui::Color32::TRANSPARENT
 					} else {
 						background.chat
+					})
+					.corner_radius(if posta::ENABLED { posta::RADIUS } else { 0 })
+					.outer_margin(if posta::ENABLED {
+						egui::Margin::same(posta::GAP)
+					} else {
+						egui::Margin::ZERO
 					})
 					.inner_margin(0),
 			)
@@ -6273,6 +6388,40 @@ impl MessagingUi {
 				}
 				self.conversation(ui, state, channel, &mut commands, message_fill);
 			});
+		// The member list is the only panel that comes and goes with the conversation, so its
+		// edge carries a handle as well as the header button.
+		if posta::ENABLED
+			&& wide_members
+			&& !selected_voice
+			&& !search_open
+			&& !selected_forum
+			&& state.selected.is_some()
+		{
+			let edge = egui::pos2(
+				central.response.rect.right() - f32::from(posta::GAP) * 0.5,
+				central.response.rect.center().y,
+			);
+			let tooltip = language.text(if show_members {
+				"hide-member-list"
+			} else {
+				"show-member-list"
+			});
+			let handle = posta::edge_handle(
+				&ctx,
+				"members-edge-handle",
+				edge,
+				if show_members {
+					icons::Icon::ChevronRight
+				} else {
+					icons::Icon::CaretLeft
+				},
+				&tooltip,
+			);
+			if handle.clicked() {
+				let shown = self.members_preference(state);
+				*shown = !*shown;
+			}
+		}
 		self.show_overlays(
 			ui,
 			state,
