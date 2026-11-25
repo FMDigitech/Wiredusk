@@ -14,7 +14,7 @@ verified against a live normal account; the repository's tests are synthetic.
 | REST `POST /channels/{id}/send-soundboard-sound` with `sound_id` and, for another server's sound, `source_guild_id` | Documented; normal-account use **unverified** |
 | Required permissions `SPEAK` and `USE_SOUNDBOARD` (bit 42), plus `USE_EXTERNAL_SOUNDS` (bit 45) for another server's sound; the sender must not be server-muted, server-deafened or suppressed | Documented; the client also disables the board while self-deafened, which is an **unverified** local choice |
 | Clip download from `https://cdn.discordapp.com/soundboard-sounds/{sound_id}`; clips are at most 512 KiB and 5.2 s | The CDN route and the upload limits are documented; the container format of a served clip and anonymous access are **unverified** |
-| A per-sound send cooldown of 5 s | **Unofficial** local guard only. Discord documents no figure; the service's own limit still answers with a rate-limit failure |
+| Plays are not spaced locally: any sound can be sent again, or another started, while earlier plays are still waiting on the service (at most 8 in flight) | Local choice. Discord documents no client-side spacing; the service's own limit still answers with a rate-limit failure, shown in the popup |
 | Every client downloads and plays the clip itself after `VOICE_CHANNEL_EFFECT_SEND`, including the sender | **Unverified.** It is assumed from how the effect event is shaped; if the voice server mixes the sound into the call instead, local playback would double it |
 
 Bounds and failure behaviour:
@@ -32,7 +32,7 @@ Bounds and failure behaviour:
   rate-limit wait. Nothing is written to disk. Leaving the call, a deafened call and a
   stopped session silence every clip.
 - Disabled states (not connected, server-muted or deafened, self-deafened, missing permission,
-  sound slot unavailable, cooldown) are shown in the popup; no request is sent while disabled.
+  sound slot unavailable) are shown in the popup; no request is sent while disabled.
 
 ## Game mentions (October 14, 2026)
 

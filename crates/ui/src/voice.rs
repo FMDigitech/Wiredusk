@@ -3116,9 +3116,8 @@ impl MessagingUi {
 			|| "Server sounds".to_owned(),
 			|guild| format!("{} sounds", guild.name),
 		);
-		let now = std::time::Instant::now();
+		// Any sound can be played again, or another started, at any moment.
 		let mut clicked = None;
-		let mut next_ready: Option<std::time::Duration> = None;
 		egui::ScrollArea::vertical()
 			.max_height(320.0)
 			.auto_shrink([false, true])
@@ -3145,11 +3144,7 @@ impl MessagingUi {
 					ui.horizontal_wrapped(|ui| {
 						ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
 						for sound in sounds {
-							let cooldown = state.soundboard_cooldown(sound.id, now);
-							if let Some(left) = cooldown {
-								next_ready = Some(next_ready.map_or(left, |old| old.min(left)));
-							}
-							let usable = reason.is_none() && sound.available && cooldown.is_none();
+							let usable = reason.is_none() && sound.available;
 							let label = match &sound.emoji {
 								Some(model::soundboard::Emoji::Unicode(emoji)) => {
 									format!("{emoji} {}", sound.name)
@@ -3165,12 +3160,10 @@ impl MessagingUi {
 									.fill(colors.hover)
 									.corner_radius(8),
 								)
-								.on_disabled_hover_text(match cooldown {
-									Some(left) => format!("Ready in {}s", left.as_secs() + 1),
-									None if !sound.available => {
-										"This sound needs a higher server boost level".to_owned()
-									}
-									None => reason.unwrap_or_default().to_owned(),
+								.on_disabled_hover_text(if sound.available {
+									reason.unwrap_or_default()
+								} else {
+									"This sound needs a higher server boost level"
 								});
 							if response.clicked() {
 								clicked = Some(sound.clone());
@@ -3179,11 +3172,8 @@ impl MessagingUi {
 					});
 				}
 			});
-		if let Some(left) = next_ready {
-			ui.ctx().request_repaint_after(left);
-		}
 		if let Some(sound) = clicked
-			&& let Some(command) = state.send_soundboard_sound(channel, &sound, now)
+			&& let Some(command) = state.send_soundboard_sound(channel, &sound)
 		{
 			commands.push(command);
 		}
@@ -3655,6 +3645,8 @@ impl MessagingUi {
 		};
 		let phase = call.phase;
 		let camera = call.camera;
+		// The soundboard belongs to server calls; a DM call has no sounds to play.
+		let soundboard = call.guild.is_some();
 		let can_camera = self.voice_camera_available
 			&& state.can_camera(channel)
 			&& matches!(phase, Phase::Connected | Phase::Waiting);
@@ -3678,7 +3670,7 @@ impl MessagingUi {
 		let bar = ui.max_rect();
 		// A narrow stage sheds secondary controls (view toggles, device chevrons, then
 		// share) before anything overlaps; mute, deafen, camera and hang-up always stay.
-		let actions = control_width;
+		let actions = control_width * if soundboard { 2.0 } else { 1.0 };
 		let essential = 3.0 * control_width + gap + hang_width;
 		let side = [watched.is_some(), focused, screen_focused]
 			.iter()
@@ -3688,8 +3680,8 @@ impl MessagingUi {
 		let side_shown = bar.width() - 2.0 * margin >= essential + gap + side;
 		let side = if side_shown { side } else { 0.0 };
 		let room = bar.width() - 2.0 * margin - if side > 0.0 { side + gap } else { 0.0 };
-		let chevrons = room >= 2.0 * 28.0 + actions + gap + essential;
-		let media = 3.0 * control_width + if chevrons { 2.0 * 28.0 } else { 0.0 };
+		let chevrons = room >= 3.0 * 28.0 + actions + gap + essential;
+		let media = 3.0 * control_width + if chevrons { 3.0 * 28.0 } else { 0.0 };
 		let actions_shown = room >= media + gap + actions + gap + hang_width;
 		let width = media + gap + if actions_shown { actions + gap } else { 0.0 } + hang_width;
 		let left = (bar.center().x - width * 0.5)
@@ -3760,6 +3752,18 @@ impl MessagingUi {
 				},
 			)
 			.clicked();
+			if chevrons {
+				let output = control(
+					ui,
+					crate::icons::Icon::ChevronDown,
+					28.0,
+					true,
+					STAGE_TEXT,
+					"Output settings",
+					"Speaker and call volume settings",
+				);
+				self.voice_settings_popup(&output, state.demo, true, false);
+			}
 			camera_clicked = control(
 				ui,
 				if camera {
@@ -3810,6 +3814,23 @@ impl MessagingUi {
 		if actions_shown {
 			pill(&mut row, actions, |ui| {
 				self.screen_share_control(ui, state, control_width);
+				if soundboard {
+					let ready = state.demo || matches!(phase, Phase::Connected | Phase::Waiting);
+					let button = control(
+						ui,
+						crate::icons::Icon::Soundboard,
+						control_width,
+						ready,
+						STAGE_TEXT,
+						"Soundboard",
+						if ready {
+							"Play a sound for everyone in this channel"
+						} else {
+							"Join the call to use the soundboard"
+						},
+					);
+					self.soundboard_popup(&button, state, channel, commands);
+				}
 			});
 		}
 		// While a watched share is enlarged, the red action stops watching, as in Discord.

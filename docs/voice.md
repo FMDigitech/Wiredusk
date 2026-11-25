@@ -177,7 +177,8 @@ calls have no soundboard. The account card's soundboard button opens Discord's d
 and the server's own. A sound plays through `POST /channels/{id}/send-soundboard-sound`; the
 button is disabled, with the reason, while the call is connecting, the account is server-muted or
 deafened, it is self-deafened, `SPEAK` or `USE_SOUNDBOARD` is missing, or the sound's slot is
-unavailable, and each sound waits a local 5 s cooldown after it is played.
+unavailable. Sounds are never spaced locally: one can be played again, or another started, while
+earlier plays are still in flight.
 
 When `VOICE_CHANNEL_EFFECT_SEND` names a sound in the joined channel, one worker thread
 downloads the clip from the Discord CDN, decodes it with the existing symphonia path and plays

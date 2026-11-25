@@ -1,4 +1,4 @@
-//! Soundboard of the joined guild call: bounded sound lists, a local send cooldown and the
+//! Soundboard of the joined guild call: bounded sound lists, in-flight plays and the
 //! effect that tells the desktop which clip to play. No audio ever enters this state.
 use crate::{
 	Command as ClientCommand, State,
@@ -12,13 +12,11 @@ use model::{
 };
 use std::time::{Duration, Instant};
 
-/// Local spacing between plays of one sound. Discord documents no figure for a normal
-/// account, so this is an unverified guard; the service's own rate limit still applies.
-pub const SEND_COOLDOWN: Duration = Duration::from_secs(5);
 /// Wait before the default sounds are read again after a failure.
 const DEFAULTS_RETRY: Duration = Duration::from_secs(30);
-/// Sounds whose cooldown is remembered at once.
-const MAX_COOLDOWNS: usize = 32;
+/// Plays sent and not yet answered. A sound can be played again, or another one started, at any
+/// moment, so this only bounds memory; the service's own rate limit still answers excess plays.
+const MAX_PENDING: usize = 8;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Command {
@@ -90,8 +88,7 @@ pub struct Soundboard {
 	retry: Option<Instant>,
 	/// Most recently updated server last; at most [`MAX_SERVERS`].
 	guilds: Vec<(Id, Vec<Sound>)>,
-	cooldowns: Vec<(Id, Instant)>,
-	pending: Option<(u64, Id)>,
+	pending: Vec<(u64, Id)>,
 	status: Option<&'static str>,
 	sequence: u64,
 }
@@ -179,15 +176,6 @@ impl State {
 	pub fn can_use_external_sounds(&self, channel: Id) -> bool {
 		self.permission(channel, USE_EXTERNAL_SOUNDS) == Some(true)
 	}
-	/// Time until `sound` may be played again.
-	pub fn soundboard_cooldown(&self, sound: Id, now: Instant) -> Option<Duration> {
-		self.soundboard
-			.cooldowns
-			.iter()
-			.find(|(id, _)| *id == sound)
-			.and_then(|(_, at)| SEND_COOLDOWN.checked_sub(now.saturating_duration_since(*at)))
-			.filter(|left| !left.is_zero())
-	}
 	/// Reads the default sounds once; the popup calls this each time it opens.
 	pub fn request_default_sounds(&mut self) -> Option<ClientCommand> {
 		if self.soundboard.loaded
@@ -206,12 +194,7 @@ impl State {
 	}
 	/// Plays `sound` in `channel`. A sound of another server is refused without the documented
 	/// external-sounds permission.
-	pub fn send_soundboard_sound(
-		&mut self,
-		channel: Id,
-		sound: &Sound,
-		now: Instant,
-	) -> Option<ClientCommand> {
+	pub fn send_soundboard_sound(&mut self, channel: Id, sound: &Sound) -> Option<ClientCommand> {
 		if let Some(reason) = self.soundboard_unavailable(channel) {
 			self.soundboard.status = Some(reason);
 			return None;
@@ -222,25 +205,16 @@ impl State {
 			.as_ref()
 			.filter(|call| call.channel == channel)?;
 		let external = sound.guild.is_some_and(|guild| Some(guild) != call.guild);
-		if self.soundboard.pending.is_some()
+		if self.soundboard.pending.len() >= MAX_PENDING
 			|| !sound.available
-			|| self.soundboard_cooldown(sound.id, now).is_some()
 			|| (external && !self.can_use_external_sounds(channel))
 		{
 			return None;
 		}
 		self.soundboard.sequence = self.soundboard.sequence.wrapping_add(1);
 		let request = self.soundboard.sequence;
-		self.soundboard.pending = Some((request, sound.id));
+		self.soundboard.pending.push((request, sound.id));
 		self.soundboard.status = None;
-		let cooldowns = &mut self.soundboard.cooldowns;
-		cooldowns.retain(|(id, at)| {
-			*id != sound.id && now.saturating_duration_since(*at) < SEND_COOLDOWN
-		});
-		if cooldowns.len() >= MAX_COOLDOWNS {
-			cooldowns.remove(0);
-		}
-		cooldowns.push((sound.id, now));
 		Some(ClientCommand::Soundboard(Command::Send {
 			channel,
 			sound: sound.id,
@@ -302,7 +276,6 @@ impl State {
 				if let Some((_, sounds)) = board.guilds.iter_mut().find(|(id, _)| *id == guild) {
 					sounds.retain(|old| old.id != sound);
 				}
-				board.cooldowns.retain(|(id, _)| *id != sound);
 			}
 			Event::Defaults { request, result } => {
 				if board.loading != Some(request) {
@@ -326,17 +299,17 @@ impl State {
 			}
 			Event::Effect(_) => {}
 			Event::Sent {
-				request,
-				sound,
-				result,
+				request, result, ..
 			} => {
-				if board.pending.is_none_or(|(pending, _)| pending != request) {
+				let Some(index) = board
+					.pending
+					.iter()
+					.position(|(pending, _)| *pending == request)
+				else {
 					return Ok(());
-				}
-				board.pending = None;
+				};
+				board.pending.remove(index);
 				if let Err(failure) = result {
-					// The service refused or never answered: the sound may be tried again.
-					board.cooldowns.retain(|(id, _)| *id != sound);
 					if failure.ends_session() && failure != Failure::Capacity {
 						return Err(failure);
 					}
@@ -511,13 +484,12 @@ mod tests {
 	}
 
 	#[test]
-	fn a_play_needs_permission_and_a_clear_voice_state_and_each_sound_cools_down() {
+	fn a_play_needs_permission_and_a_clear_voice_state_and_sounds_can_overlap() {
 		use model::permissions as p;
 		let base = p::VIEW_CHANNEL | p::CONNECT | p::SPEAK;
 		let quack = sound(10, Some(10));
-		let now = Instant::now();
 		let mut state = joined(base);
-		assert!(state.send_soundboard_sound(Id(21), &quack, now).is_none());
+		assert!(state.send_soundboard_sound(Id(21), &quack).is_none());
 		assert!(state.soundboard_status().is_some());
 
 		let mut state = joined(base | p::USE_SOUNDBOARD);
@@ -525,60 +497,56 @@ mod tests {
 			request,
 			source_guild,
 			..
-		})) = state.send_soundboard_sound(Id(21), &quack, now)
+		})) = state.send_soundboard_sound(Id(21), &quack)
 		else {
 			panic!("an allowed sound is sent");
 		};
 		assert_eq!(source_guild, Some(Id(10)));
-		// One request at a time, and the same sound waits out its cooldown.
+		// Another sound, and the same one again, start while the first is still in flight.
 		assert!(
 			state
-				.send_soundboard_sound(Id(21), &sound(11, Some(10)), now)
-				.is_none()
+				.send_soundboard_sound(Id(21), &sound(11, Some(10)))
+				.is_some()
 		);
+		assert!(state.send_soundboard_sound(Id(21), &quack).is_some());
 		state.apply_soundboard(Event::Sent {
 			request,
 			sound: Id(10),
 			result: Ok(()),
 		});
-		assert!(state.send_soundboard_sound(Id(21), &quack, now).is_none());
-		assert!(
-			state
-				.soundboard_cooldown(Id(10), now + Duration::from_secs(1))
-				.is_some()
-		);
-		assert!(
-			state
-				.soundboard_cooldown(Id(10), now + SEND_COOLDOWN)
-				.is_none()
-		);
-		assert!(
-			state
-				.send_soundboard_sound(Id(21), &quack, now + SEND_COOLDOWN)
-				.is_some()
-		);
+		assert!(state.send_soundboard_sound(Id(21), &quack).is_some());
 
-		// A refused play frees the sound at once; another server's sound needs its own bit.
+		// Plays waiting on the service stay bounded; an answer frees a slot.
 		let mut state = joined(base | p::USE_SOUNDBOARD);
-		let Some(crate::Command::Soundboard(Command::Send { request, .. })) =
-			state.send_soundboard_sound(Id(21), &quack, now)
-		else {
-			panic!("an allowed sound is sent");
-		};
+		let mut requests = Vec::new();
+		while let Some(crate::Command::Soundboard(Command::Send { request, .. })) =
+			state.send_soundboard_sound(Id(21), &quack)
+		{
+			requests.push(request);
+			assert!(
+				requests.len() <= MAX_PENDING,
+				"the in-flight list is bounded"
+			);
+		}
+		assert_eq!(requests.len(), MAX_PENDING);
 		state.apply_soundboard(Event::Sent {
-			request,
+			request: requests[3],
 			sound: Id(10),
 			result: Err(Failure::Forbidden),
 		});
-		assert!(state.soundboard_cooldown(Id(10), now).is_none());
+		assert!(state.soundboard_status().is_some());
+		assert!(state.send_soundboard_sound(Id(21), &quack).is_some());
+
+		// Another server's sound needs its own permission bit.
+		let mut state = joined(base | p::USE_SOUNDBOARD);
 		assert!(
 			state
-				.send_soundboard_sound(Id(21), &sound(12, Some(77)), now)
+				.send_soundboard_sound(Id(21), &sound(12, Some(77)))
 				.is_none()
 		);
 		assert!(
 			state
-				.send_soundboard_sound(Id(21), &sound(1, None), now)
+				.send_soundboard_sound(Id(21), &sound(1, None))
 				.is_some()
 		);
 
@@ -586,6 +554,6 @@ mod tests {
 		let mut state = joined(base | p::USE_SOUNDBOARD);
 		state.voice.active.as_mut().unwrap().server_muted = true;
 		assert!(state.soundboard_unavailable(Id(21)).is_some());
-		assert!(state.send_soundboard_sound(Id(21), &quack, now).is_none());
+		assert!(state.send_soundboard_sound(Id(21), &quack).is_none());
 	}
 }
