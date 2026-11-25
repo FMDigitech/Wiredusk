@@ -13,7 +13,7 @@ use objc2_core_foundation::{
 use objc2_core_media::{
 	CMFormatDescription, CMSampleBuffer, CMTime, CMTimeFlags,
 	CMVideoFormatDescriptionGetH264ParameterSetAtIndex, kCMSampleAttachmentKey_NotSync,
-	kCMTimeInvalid, kCMVideoCodecType_H264,
+	kCMVideoCodecType_H264,
 };
 use objc2_core_video::{
 	CVPixelBuffer, CVPixelBufferCreate, CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow,
@@ -32,6 +32,7 @@ use objc2_video_toolbox::{
 	kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder,
 };
 use std::{
+	collections::VecDeque,
 	ffi::c_void,
 	ptr::{NonNull, null_mut},
 	sync::{Arc, Mutex},
@@ -41,14 +42,25 @@ const UNAVAILABLE: &str = "macOS hardware video encoding is unavailable";
 const FAILED: &str = "macOS hardware video encoding failed";
 const TIMESCALE: i32 = 90_000;
 
-/// Shared with the VideoToolbox output callback: the latest encoded picture or a failure.
+/// Pictures submitted but not yet returned by the output callback. A stuck encoder gets no
+/// more input past this, so the output queue stays bounded too. AMD's encoder on an Intel
+/// Mac answers its first picture only after about five more arrive.
+const MAX_IN_FLIGHT: usize = 8;
+
+/// Shared with the VideoToolbox output callback: encoded pictures in submission order, or a
+/// failure.
 struct Output {
-	/// Annex B frame and whether it is a keyframe; `None` while a frame is dropped or pending.
-	frame: Option<(Vec<u8>, bool)>,
+	/// Annex B frames and whether each is a keyframe, oldest first.
+	frames: VecDeque<(Vec<u8>, bool)>,
+	/// Submitted pictures the callback has not answered yet (encoded or dropped).
+	in_flight: usize,
 	failed: bool,
 	/// The caller's per-frame bound; the callback is all `annex_b` can read it from.
 	max_bytes: usize,
 }
+
+/// The callback's slot. The callback runs on VideoToolbox's thread; the encoder only takes.
+type Shared = Mutex<Output>;
 
 /// CoreVideo pixel format for one source layout.
 fn pixel_format_type(format: SourceFormat) -> u32 {
@@ -70,10 +82,12 @@ impl Drop for Session {
 // Field order matters: the session must invalidate before `output` drops.
 pub(crate) struct Encoder {
 	session: Session,
-	output: Arc<Mutex<Output>>,
+	output: Arc<Shared>,
 	config: Config,
 	format: SourceFormat,
 	frame: i64,
+	/// A keyframe asked for while the encoder was full, forced on the next submission.
+	force_next: bool,
 }
 
 impl Encoder {
@@ -81,7 +95,8 @@ impl Encoder {
 		let width = i32::try_from(config.width).map_err(|_| UNAVAILABLE)?;
 		let height = i32::try_from(config.height).map_err(|_| UNAVAILABLE)?;
 		let output = Arc::new(Mutex::new(Output {
-			frame: None,
+			frames: VecDeque::with_capacity(MAX_IN_FLIGHT),
+			in_flight: 0,
 			failed: false,
 			max_bytes: config.max_bytes,
 		}));
@@ -97,7 +112,7 @@ impl Encoder {
 			CFDictionary::from_slices(&[kCVPixelBufferPixelFormatTypeKey], &[&*pixel_format])
 		};
 		let mut session: *mut VTCompressionSession = null_mut();
-		// SAFETY: `refcon` points at the encoder's `Arc<Mutex<Output>>`, which outlives the
+		// SAFETY: `refcon` points at the encoder's `Arc<Shared>`, which outlives the
 		// session (see field order); the callback only touches that slot.
 		let status = unsafe {
 			VTCompressionSession::create(
@@ -126,6 +141,7 @@ impl Encoder {
 			config,
 			format,
 			frame: 0,
+			force_next: false,
 		};
 		encoder.configure()?;
 		// SAFETY: The session is valid and fully configured.
@@ -139,13 +155,10 @@ impl Encoder {
 		let config = self.config;
 		let bit_rate = CFNumber::new_i32(i32::try_from(config.bit_rate).map_err(|_| UNAVAILABLE)?);
 		let fps = CFNumber::new_i32(i32::try_from(config.fps).map_err(|_| UNAVAILABLE)?);
-		let gop = CFNumber::new_i32(i32::try_from(config.fps * 2).map_err(|_| UNAVAILABLE)?);
-		// Cap bursts at 1.5x the average over any one-second window so a keyframe on a busy
-		// desktop cannot balloon past the transport's per-frame limit.
-		let bytes_per_second =
-			CFNumber::new_i32(i32::try_from(config.bit_rate / 8 * 3 / 2).map_err(|_| UNAVAILABLE)?);
-		let one_second = CFNumber::new_f64(1.0);
-		let limits = CFArray::from_objects(&[&*bytes_per_second, &*one_second]);
+		// A keyframe every four seconds, as the camera's software encoder does. Each 1440p one
+		// is 70-100 KB and takes 30-45 ms to pace out; viewers that join or lose a picture
+		// still ask for one at once.
+		let gop = CFNumber::new_i32(i32::try_from(config.fps * 4).map_err(|_| UNAVAILABLE)?);
 		// SAFETY: Property keys and the profile level are static CFStrings exported by
 		// VideoToolbox; each value has the documented type for its key.
 		unsafe {
@@ -168,24 +181,29 @@ impl Encoder {
 			self.set(kVTCompressionPropertyKey_AverageBitRate, &bit_rate)?;
 			self.set(kVTCompressionPropertyKey_ExpectedFrameRate, &fps)?;
 			self.set(kVTCompressionPropertyKey_MaxKeyFrameInterval, &gop)?;
-			// Rate limits are advisory on some encoders; failing to set them is not fatal.
-			let _ = self.set(kVTCompressionPropertyKey_DataRateLimits, limits.as_opaque());
 		}
+		self.set_data_rate_limits(config.bit_rate);
 		Ok(())
 	}
 
 	pub(crate) fn set_bitrate(&mut self, bitrate: u32) -> Result<(), &'static str> {
 		let target = CFNumber::new_i32(i32::try_from(bitrate).map_err(|_| FAILED)?);
-		let bytes = CFNumber::new_i32(i32::try_from(bitrate / 8 * 3 / 2).map_err(|_| FAILED)?);
-		let second = CFNumber::new_f64(1.0);
-		let limits = CFArray::from_objects(&[&*bytes, &*second]);
 		// SAFETY: Exported property keys; values use the same types as initial setup.
 		unsafe {
 			self.set(kVTCompressionPropertyKey_AverageBitRate, &target)?;
-			let _ = self.set(kVTCompressionPropertyKey_DataRateLimits, limits.as_opaque());
 		}
+		self.set_data_rate_limits(bitrate);
 		self.config.bit_rate = bitrate;
 		Ok(())
+	}
+
+	/// Rate limits are advisory on some encoders; failing to set them is not fatal.
+	fn set_data_rate_limits(&self, bit_rate: u32) {
+		let Some(limits) = data_rate_limits(bit_rate) else {
+			return;
+		};
+		// SAFETY: Exported property key; the value is an array of CFNumber pairs.
+		let _ = unsafe { self.set(kVTCompressionPropertyKey_DataRateLimits, limits.as_opaque()) };
 	}
 
 	fn set(&self, key: &CFString, value: &CFType) -> Result<(), &'static str> {
@@ -201,8 +219,11 @@ impl Encoder {
 		(status == 0).then_some(()).ok_or(UNAVAILABLE)
 	}
 
-	/// Encodes one picture of the configured size and source format. Returns an empty frame
-	/// when the encoder dropped the picture to hold its rate.
+	/// Submits one picture of the configured size and source format and returns the oldest
+	/// finished one, so the encoder works while the caller captures the next picture. Returns
+	/// an empty frame while nothing is finished yet or the encoder dropped a picture to hold
+	/// its rate; a forced keyframe arrives with a later call. [`Self::take_ready`] collects
+	/// what is left once input stops.
 	pub(crate) fn encode(
 		&mut self,
 		pixels: &[u8],
@@ -219,7 +240,29 @@ impl Encoder {
 		{
 			return Err(FAILED);
 		}
-		let picture = self.picture(pixels, width, height, row_bytes)?;
+		{
+			let mut output = self.output.lock().map_err(|_| FAILED)?;
+			if output.failed {
+				return Err(FAILED);
+			}
+			if output.in_flight >= MAX_IN_FLIGHT {
+				// Not submitted, so no prediction depends on it; the caller sees a drop, and a
+				// keyframe it asked for goes with the next picture the encoder accepts.
+				self.force_next |= force_keyframe;
+				return Ok(output.frames.pop_front().unwrap_or_default());
+			}
+			output.in_flight += 1;
+		}
+		let force_keyframe = std::mem::take(&mut self.force_next) || force_keyframe;
+		let picture = match self.picture(pixels, width, height, row_bytes) {
+			Ok(picture) => picture,
+			Err(error) => {
+				if let Ok(mut output) = self.output.lock() {
+					output.in_flight = output.in_flight.saturating_sub(1);
+				}
+				return Err(error);
+			}
+		};
 		let time = |value: i64| CMTime {
 			value,
 			timescale: TIMESCALE,
@@ -238,35 +281,48 @@ impl Encoder {
 				)
 			}
 		});
-		if let Ok(mut output) = self.output.lock() {
-			output.frame = None;
-		}
 		let mut flags = VTEncodeInfoFlags(0);
-		// SAFETY: The pixel buffer and option dictionary outlive the call. CompleteFrames
-		// blocks until the output callback has run for this picture, so the encode is
-		// synchronous from the caller's point of view.
+		// SAFETY: The pixel buffer and option dictionary outlive the call. No CompleteFrames
+		// here: AMD's encoder on Intel Macs restarts its GOP after every flush, so each picture
+		// became an IDR (about 160 KB at 1440p) and a 60 fps share sent 8 to 12 per second.
+		// Nor any wait for this picture: a 1440p encode takes about 17 ms there, longer than
+		// a 60 fps frame interval, so waiting held a share near 50 fps.
 		let status = unsafe {
-			let status = self.session.0.encode_frame(
+			self.session.0.encode_frame(
 				&picture,
 				pts,
 				time(duration),
 				force.as_deref().map(CFDictionary::as_opaque),
 				null_mut(),
 				&mut flags,
-			);
-			if status != 0 {
-				return Err(FAILED);
-			}
-			self.session.0.complete_frames(kCMTimeInvalid)
+			)
 		};
+		let mut output = self.output.lock().map_err(|_| FAILED)?;
 		if status != 0 {
+			output.in_flight = output.in_flight.saturating_sub(1);
 			return Err(FAILED);
 		}
+		if output.failed {
+			return Err(FAILED);
+		}
+		// Oldest first, so a late picture is never skipped and the prediction chain holds.
+		Ok(output.frames.pop_front().unwrap_or_default())
+	}
+
+	/// The oldest finished picture without submitting another, for when input has stopped.
+	pub(crate) fn take_ready(&mut self) -> Result<Option<(Vec<u8>, bool)>, &'static str> {
 		let mut output = self.output.lock().map_err(|_| FAILED)?;
 		if output.failed {
 			return Err(FAILED);
 		}
-		Ok(output.frame.take().unwrap_or_default())
+		Ok(output.frames.pop_front())
+	}
+
+	/// Whether submitted pictures are still in the encoder or waiting to be taken.
+	pub(crate) fn holding(&self) -> bool {
+		self.output
+			.lock()
+			.is_ok_and(|output| output.in_flight > 0 || !output.frames.is_empty())
 	}
 
 	fn picture(
@@ -334,24 +390,23 @@ unsafe extern "C-unwind" fn output_frame(
 	flags: VTEncodeInfoFlags,
 	sample: *mut CMSampleBuffer,
 ) {
-	// SAFETY: `refcon` is the encoder's `Arc<Mutex<Output>>`, alive until the session is
+	// SAFETY: `refcon` is the encoder's `Arc<Shared>`, alive until the session is
 	// invalidated (see `Encoder` field order). The sample buffer is borrowed for this call.
-	let output = unsafe { &*refcon.cast::<Mutex<Output>>() };
-	let Ok(mut output) = output.lock() else {
+	let shared = unsafe { &*refcon.cast::<Shared>() };
+	let Ok(mut output) = shared.lock() else {
 		return;
 	};
+	output.in_flight = output.in_flight.saturating_sub(1);
 	if status != 0 {
 		output.failed = true;
-		return;
-	}
-	if flags.contains(VTEncodeInfoFlags::FrameDropped) || sample.is_null() {
-		return;
-	}
-	let max_bytes = output.max_bytes;
-	// SAFETY: Non-null per the check above and valid for the duration of the callback.
-	match unsafe { annex_b(&*sample, max_bytes) } {
-		Ok(frame) => output.frame = Some(frame),
-		Err(_) => output.failed = true,
+	} else if !flags.contains(VTEncodeInfoFlags::FrameDropped) && !sample.is_null() {
+		let max_bytes = output.max_bytes;
+		// SAFETY: Non-null per the check above and valid for the duration of the callback.
+		match unsafe { annex_b(&*sample, max_bytes) } {
+			// At most `MAX_IN_FLIGHT` pictures are outstanding, so this stays bounded.
+			Ok(frame) => output.frames.push_back(frame),
+			Err(_) => output.failed = true,
+		}
 	}
 }
 
@@ -485,6 +540,16 @@ unsafe fn parameter_sets(
 	}
 }
 
+/// `[bytes, seconds]` for `DataRateLimits`: bursts stay within 1.5x the average over any
+/// second, so a keyframe on a busy desktop cannot balloon past the transport's per-frame
+/// limit. VideoToolbox meets a limit by dropping pictures, so there is no shorter window: a
+/// 200 ms one halved a dragged window's frame rate on a 1440p60 share.
+fn data_rate_limits(bit_rate: u32) -> Option<CFRetained<CFArray<CFNumber>>> {
+	let second = CFNumber::new_i32(i32::try_from(bit_rate / 8 * 3 / 2).ok()?);
+	let one_second = CFNumber::new_f64(1.0);
+	Some(CFArray::from_objects(&[&*second, &*one_second]))
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -516,15 +581,27 @@ mod tests {
 		for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
 			*pixel = [(index % 251) as u8, (index / 1280 % 253) as u8, 90, 255];
 		}
-		let mut saw_keyframe = false;
-		let mut saw_delta = false;
+		// Pictures come back in submission order, at most a few calls late; drain the rest.
+		let mut outputs = Vec::new();
 		for frame in 0..8 {
-			let (data, keyframe) = encoder
+			let encoded = encoder
 				.encode(&pixels, (1280, 720), frame == 4)
 				.expect("hardware encode");
-			if data.is_empty() {
-				continue;
+			if !encoded.0.is_empty() {
+				outputs.push(encoded);
 			}
+		}
+		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+		while encoder.holding() && std::time::Instant::now() < deadline {
+			match encoder.take_ready().expect("hardware encode") {
+				Some(encoded) => outputs.push(encoded),
+				None => std::thread::sleep(std::time::Duration::from_millis(2)),
+			}
+		}
+		assert!(!encoder.holding(), "every submitted picture answered");
+		let mut saw_keyframe = false;
+		let mut saw_delta = false;
+		for (frame, (data, keyframe)) in outputs.into_iter().enumerate() {
 			assert!(data.starts_with(&[0, 0, 0, 1]));
 			crate::video::validate_source(&data).expect("valid Annex B");
 			assert_eq!(keyframe, crate::video_receive::is_keyframe(&data));
@@ -539,6 +616,7 @@ mod tests {
 				assert!(keyframe, "forced keyframe honored");
 			}
 		}
+		// Flushing after every picture made AMD's encoder emit only IDRs.
 		assert!(saw_keyframe && saw_delta);
 		assert!(encoder.encode(&pixels[..1000], (1280, 720), false).is_err());
 

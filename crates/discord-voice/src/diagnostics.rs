@@ -281,12 +281,121 @@ pub(crate) enum Signal {
 	SinkWantsSent,
 }
 const SIGNAL_SLOTS: usize = 17;
+
+/// Screen-share sender counters, written by the encoder worker and its stream transport and
+/// drained into each `StreamSend` report. One share runs at a time, so they are process-wide.
+/// Counts and sizes only; no pixels, payloads or identifiers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Share {
+	/// Pictures delivered by screen capture.
+	Captured,
+	/// Pictures captured before the stream was secure, kept only for the local preview.
+	NotReady,
+	/// Pictures skipped to hold the selected frame rate.
+	Paced,
+	/// Pictures skipped because the transport still held three encoded frames.
+	TransportBusy,
+	/// Pictures handed to the encoder.
+	Encoded,
+	/// Encoder calls that returned no picture: none finished yet (the encoder is pipelined),
+	/// or one dropped to hold its rate.
+	EncoderDropped,
+	/// Pictures the encoder finished, however they were collected.
+	Delivered,
+	/// Keyframes produced, and keyframes requested from the encoder.
+	Keyframes,
+	KeyframeRequests,
+	/// Encoded bytes produced.
+	EncodedBytes,
+	/// Encoded frames the full transport queue refused.
+	ChannelFull,
+	/// Largest encoded picture in bytes, slowest encode in microseconds, and the longest gap
+	/// between captured pictures in milliseconds.
+	FrameBytesMax,
+	EncodeUsMax,
+	CaptureGapMsMax,
+	/// Encoded frames packetized and queued for sending.
+	Queued,
+	/// Frames dropped while waiting for a keyframe, or while the stream was not secure.
+	AwaitingKeyframe,
+	Insecure,
+	/// Video datagrams and bytes sent on the wire, retransmissions included in neither.
+	RtpPackets,
+	RtpBytes,
+	/// Retransmitted datagrams.
+	RtxPackets,
+	/// Authenticated feedback reports, packets they asked to resend, and keyframe requests.
+	Feedback,
+	Nacked,
+	PliReceived,
+	/// Send queues abandoned after 500 ms without progress.
+	Stale,
+	/// Worst reported loss fraction (/256) and slowest frame drain in milliseconds.
+	LossMax,
+	DrainMsMax,
+	/// Lowest server bandwidth estimate (REMB) in kbit/s; 0 when none arrived.
+	RembMinKbps,
+	/// Current values, kept between reports: the encoder's target, the transport's rate,
+	/// and the encoded picture size and frame rate.
+	TargetKbps,
+	RateKbps,
+	Width,
+	Height,
+	Fps,
+}
+const SHARE_SLOTS: usize = Share::Fps as usize + 1;
+static SHARE: [AtomicU64; SHARE_SLOTS] = [const { AtomicU64::new(0) }; SHARE_SLOTS];
+
+impl Share {
+	/// Current values, listed last, are kept between reports instead of drained.
+	fn kept(index: usize) -> bool {
+		index >= Self::TargetKbps as usize
+	}
+}
+
+/// Records a screen-share sender value; ignored while diagnostics are off. Sizes and
+/// latencies keep their maximum, the REMB slot its minimum, current values replace.
+pub(crate) fn share(event: Share, value: u64) {
+	if !enabled() {
+		return;
+	}
+	let slot = &SHARE[event as usize];
+	match event {
+		Share::FrameBytesMax
+		| Share::EncodeUsMax
+		| Share::CaptureGapMsMax
+		| Share::LossMax
+		| Share::DrainMsMax => {
+			slot.fetch_max(value, Ordering::Relaxed);
+		}
+		Share::RembMinKbps => {
+			let _ = slot.try_update(Ordering::Relaxed, Ordering::Relaxed, |min| {
+				Some(if min == 0 { value } else { min.min(value) })
+			});
+		}
+		event if Share::kept(event as usize) => slot.store(value, Ordering::Relaxed),
+		_ => {
+			slot.fetch_add(value, Ordering::Relaxed);
+		}
+	}
+}
+
+fn take_share() -> [u64; SHARE_SLOTS] {
+	std::array::from_fn(|index| {
+		if Share::kept(index) {
+			SHARE[index].load(Ordering::Relaxed)
+		} else {
+			SHARE[index].swap(0, Ordering::Relaxed)
+		}
+	})
+}
 static SCREEN_ENCODERS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 static CAMERA_ENCODERS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 /// Counts only currently live encoders, separately for screen sharing and camera video.
 pub(crate) struct EncoderRegistration {
 	counts: &'static [AtomicU64; 2],
+	screen: bool,
 	hardware: Option<bool>,
 }
 
@@ -298,6 +407,7 @@ impl EncoderRegistration {
 			} else {
 				&CAMERA_ENCODERS
 			},
+			screen,
 			hardware: None,
 		};
 		registration.set(Some(hardware));
@@ -312,6 +422,16 @@ impl EncoderRegistration {
 			self.counts[usize::from(!current)].fetch_add(1, Ordering::Relaxed);
 		}
 		self.hardware = hardware;
+		if self.screen {
+			let live = |index: usize| self.counts[index].load(Ordering::Relaxed) > 0;
+			crate::video_path::set_sending(if live(0) {
+				Some(true)
+			} else if live(1) {
+				Some(false)
+			} else {
+				None
+			});
+		}
 	}
 }
 
@@ -372,6 +492,7 @@ struct Report {
 	noise_frames: u64,
 	stream_ticks: [u64; 8],
 	queued_audio: u64,
+	share: [u64; SHARE_SLOTS],
 }
 
 pub(crate) struct Metrics {
@@ -434,6 +555,7 @@ impl Metrics {
 				noise_frames: 0,
 				stream_ticks: [0; 8],
 				queued_audio: 0,
+				share: [0; SHARE_SLOTS],
 			},
 		}
 	}
@@ -579,6 +701,9 @@ impl Metrics {
 		.map_or([0; 2], |counts| {
 			counts.each_ref().map(|count| count.load(Ordering::Relaxed))
 		});
+		if matches!(self.report.scope, Scope::StreamSend) {
+			self.report.share = take_share();
+		}
 		self.report.at_ms = started().elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
 		self.report.window_ms = self.since.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
 		if let Err(mpsc::TrySendError::Disconnected(_)) = send.try_send(self.report) {
@@ -608,9 +733,62 @@ impl Drop for Metrics {
 	}
 }
 
+/// Sender counters with per-second rates over the report window, so a viewer's stutter can
+/// be told apart: capture (`capture_fps`), pacing, encoder drops, a busy transport, or the
+/// wire (`wire_kbps`, `drain_ms_max`, loss and REMB feedback).
+fn share_line(share: &[u64; SHARE_SLOTS], window_ms: u64) -> String {
+	let [
+		captured,
+		not_ready,
+		paced,
+		transport_busy,
+		encoded,
+		encoder_dropped,
+		delivered,
+		keyframes,
+		keyframe_requests,
+		encoded_bytes,
+		channel_full,
+		frame_bytes_max,
+		encode_us_max,
+		capture_gap_ms_max,
+		queued,
+		awaiting_keyframe,
+		insecure,
+		rtp_packets,
+		rtp_bytes,
+		rtx_packets,
+		feedback,
+		nacked,
+		pli_received,
+		stale,
+		loss_max,
+		drain_ms_max,
+		remb_min_kbps,
+		target_kbps,
+		rate_kbps,
+		width,
+		height,
+		fps,
+	] = *share;
+	let window = window_ms.max(1);
+	let per_second = |count: u64| count.saturating_mul(10_000) / window;
+	let tenths = |value: u64| format!("{}.{}", value / 10, value % 10);
+	let kbps = |bytes: u64| bytes.saturating_mul(8) / window;
+	format!(
+		" share: size={width}x{height}@{fps} target_kbps={target_kbps} rate_kbps={rate_kbps} capture_fps={} encoded_fps={} sent_fps={} encoded_kbps={} wire_kbps={} captured={captured} not_ready={not_ready} paced={paced} transport_busy={transport_busy} encoded={encoded} encoder_dropped={encoder_dropped} keyframes={keyframes} keyframe_requests={keyframe_requests} channel_full={channel_full} frame_bytes_max={frame_bytes_max} encode_us_max={encode_us_max} capture_gap_ms_max={capture_gap_ms_max} queued={queued} awaiting_keyframe={awaiting_keyframe} insecure={insecure} rtp_packets={rtp_packets} rtx_packets={rtx_packets} feedback={feedback} nacked={nacked} pli_received={pli_received} stale={stale} loss_max_pct={} drain_ms_max={drain_ms_max} remb_min_kbps={remb_min_kbps}",
+		tenths(per_second(captured)),
+		tenths(per_second(delivered)),
+		tenths(per_second(queued)),
+		kbps(encoded_bytes),
+		kbps(rtp_bytes),
+		tenths(loss_max * 1000 / 256),
+	)
+}
+
 fn write_report(report: Report, bytes: &mut usize, writer: &mut impl Write) -> bool {
 	let mut line = format!(
-		"[Serein voice {:?}] debug={} at_ms={} window_ms={} wakes={} resets={} drops={} stalls={} noise_frames={} stages(calls,total_us,max_us): echo_render={:?} echo_capture={:?} noise={:?} encode={:?} mix={:?} receive={:?}",
+		"[Wiredusk voice {:?}] debug={} at_ms={} window_ms={} wakes={} resets={} drops={} stalls={} noise_frames={} stages(calls,total_us,max_us): echo_render={:?} echo_capture={:?} noise={:?} encode={:?} mix={:?} receive={:?}",
 		report.scope,
 		cfg!(debug_assertions),
 		report.at_ms,
@@ -788,6 +966,9 @@ fn write_report(report: Report, bytes: &mut usize, writer: &mut impl Write) -> b
 			" signal: text={text} binary={binary} other={other} ready={ready} session={session} clients={clients} sender={sender} prepare_transition={prepare_transition} execute_transition={execute_transition} prepare_epoch={prepare_epoch} external_sender={external_sender} proposals={proposals} commit={commit} key_package_sent={key_package_sent} transition_ready_sent={transition_ready_sent} subscribe_sent={subscribe_sent} sink_wants_sent={sink_wants_sent}"
 		));
 	}
+	if matches!(report.scope, Scope::StreamSend) {
+		line.push_str(&share_line(&report.share, report.window_ms));
+	}
 	if matches!(report.scope, Scope::ScreenAudio) {
 		let [inputs, started, excluded, chunks, ready, dropped] = report.capture;
 		line.push_str(&format!(
@@ -807,6 +988,31 @@ fn write_report(report: Report, bytes: &mut usize, writer: &mut impl Write) -> b
 #[cfg(test)]
 mod tests {
 	use super::*;
+	#[test]
+	fn share_line_reports_per_second_rates_over_the_window() {
+		let mut share = [0; SHARE_SLOTS];
+		share[Share::Captured as usize] = 300;
+		share[Share::Encoded as usize] = 250;
+		share[Share::EncoderDropped as usize] = 125;
+		share[Share::Delivered as usize] = 125;
+		share[Share::Queued as usize] = 120;
+		share[Share::EncodedBytes as usize] = 6_250_000;
+		share[Share::RtpBytes as usize] = 6_500_000;
+		share[Share::LossMax as usize] = 13;
+		let line = share_line(&share, 5000);
+		for field in [
+			"capture_fps=60.0",
+			"encoded_fps=25.0",
+			"sent_fps=24.0",
+			"encoded_kbps=10000",
+			"wire_kbps=10400",
+			"loss_max_pct=5.0",
+		] {
+			assert!(line.contains(field), "{field} in {line}");
+		}
+		// A zero-length window cannot divide by zero.
+		assert!(share_line(&share, 0).contains("capture_fps=3000"));
+	}
 	#[test]
 	fn uhd_dimensions_survive_packing_and_pixel_count_range_selection() {
 		let sizes = VideoSizeCounters {

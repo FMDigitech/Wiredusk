@@ -140,7 +140,8 @@ impl Worker {
 		let audio_epoch = Arc::new(AtomicU64::new(0));
 		let worker_audio_epoch = audio_epoch.clone();
 		let keyframe = Arc::new(AtomicBool::new(true));
-		let bitrate = Arc::new(AtomicU32::new(settings.bit_rate()));
+		// The transport's rate control raises this toward the selected quality's ceiling.
+		let bitrate = Arc::new(AtomicU32::new(settings.start_bit_rate()));
 		let worker_bitrate = bitrate.clone();
 		let preview = Arc::new(Mutex::new(None));
 		let worker_preview = preview.clone();
@@ -209,8 +210,10 @@ impl Worker {
 				// Name the cause once so a share that ends by itself is never a mystery.
 				if std::env::var_os("SEREIN_VOICE_DIAGNOSTICS").is_some_and(|value| value == "1") {
 					match &result {
-						Ok(()) => eprintln!("[Serein voice Screen] capture_stopped=ok"),
-						Err(reason) => eprintln!("[Serein voice Screen] capture_stopped={reason}"),
+						Ok(()) => eprintln!("[Wiredusk voice Screen] capture_stopped=ok"),
+						Err(reason) => {
+							eprintln!("[Wiredusk voice Screen] capture_stopped={reason}")
+						}
 					}
 				}
 				let _ = complete.try_send(result);
@@ -328,6 +331,14 @@ fn encode_loop(
 		audio_epoch,
 		stop.clone(),
 	)?;
+	// A system-picker share learns its size only from the pick.
+	#[cfg(target_os = "macos")]
+	let settings = _native.settings();
+	use crate::diagnostics::{Share, share};
+	share(Share::Width, u64::from(settings.width));
+	share(Share::Height, u64::from(settings.height));
+	share(Share::Fps, u64::from(settings.fps));
+	let mut last_capture: Option<Instant> = None;
 	let mut encoding = None;
 	let mut first_frame_deadline = Some(Instant::now() + Duration::from_secs(15));
 	let mut next_frame = Instant::now();
@@ -342,7 +353,10 @@ fn encode_loop(
 		if capture_stop.load(Ordering::Acquire) {
 			return Err("The selected screen or window stopped sharing".into());
 		}
-		let frame = match raw.recv_timeout(Duration::from_millis(100)) {
+		// A pipelined encoder may still hold the last pictures; poll soon to collect them.
+		let holding = encoding.as_ref().is_some_and(ScreenEncoder::holding);
+		let wait = Duration::from_millis(if holding { 4 } else { 100 });
+		let frame = match raw.recv_timeout(wait) {
 			Ok(frame) => {
 				#[cfg(target_os = "windows")]
 				raw_pending.store(false, Ordering::Release);
@@ -364,10 +378,30 @@ fn encode_loop(
 		if stop.load(Ordering::Acquire) || send.is_closed() {
 			break;
 		}
+		// Capture paused (a still screen sends nothing new): hand on what the encoder
+		// finished, so the viewer is not left on an older picture.
+		if frame.is_none()
+			&& ready.load(Ordering::Acquire)
+			&& let Some(encoder) = encoding.as_mut()
+			&& let Some((data, is_keyframe)) = encoder.take_ready()?
+		{
+			deliver(&send, &keyframe, origin, data, is_keyframe);
+		}
 		let now = Instant::now();
 		let visible = preview_visible.load(Ordering::Acquire);
 		let resumed = visible && !preview_shown;
 		preview_shown = visible;
+		if frame.is_some() {
+			share(Share::Captured, 1);
+			// Capture delivers only changed pictures, so gaps over a second are an idle
+			// screen, not a stall.
+			let gap = last_capture
+				.replace(now)
+				.map(|previous| now.duration_since(previous));
+			if let Some(gap) = gap.filter(|gap| *gap <= Duration::from_secs(1)) {
+				share(Share::CaptureGapMsMax, gap.as_millis() as u64);
+			}
+		}
 		if let Some(frame) = &frame {
 			if first_frame_deadline.take().is_some() {
 				captured.store(true, Ordering::Release);
@@ -400,6 +434,7 @@ fn encode_loop(
 		)?;
 		// Local capture remains available while alone; only secure media is encoded or queued.
 		if !ready.load(Ordering::Acquire) {
+			share(Share::NotReady, 1);
 			encoding = None;
 			keyframe.store(true, Ordering::Release);
 			continue;
@@ -411,17 +446,20 @@ fn encode_loop(
 		// not skip every other frame, and a stalled encoder resumes from now instead of bursting.
 		let interval = Duration::from_secs_f64(1.0 / f64::from(settings.fps));
 		if now + Duration::from_millis(2) < next_frame {
+			share(Share::Paced, 1);
 			continue;
 		}
 		next_frame = (next_frame + interval).max(now + interval / 2);
 		// Drop before encoding while the transport is behind, so the encoder never references
 		// a picture the receiver did not get.
 		if send.capacity() == 0 {
+			share(Share::TransportBusy, 1);
 			continue;
 		}
 		let target = bitrate
 			.load(Ordering::Acquire)
 			.clamp(250_000, settings.bit_rate());
+		share(Share::TargetKbps, u64::from(target / 1000));
 		if encoding.is_none() {
 			encoding = Some(ScreenEncoder::new(settings, target)?);
 		}
@@ -450,30 +488,60 @@ fn encode_loop(
 			});
 		}
 		let force_keyframe = keyframe.swap(false, Ordering::AcqRel);
+		let encode_start = Instant::now();
 		let (data, is_keyframe) = encoding.as_mut().expect("secure screen encoder").encode(
 			latest_frame.as_ref().expect("latest screen frame"),
 			force_keyframe,
 		)?;
-		if force_keyframe && (data.is_empty() || !is_keyframe) {
+		share(Share::Encoded, 1);
+		share(
+			Share::EncodeUsMax,
+			encode_start.elapsed().as_micros() as u64,
+		);
+		share(Share::KeyframeRequests, u64::from(force_keyframe));
+		let encoder = encoding.as_ref().expect("secure screen encoder");
+		// A pipelined encoder returns an earlier picture; the forced one is still inside it.
+		// Ask again only once nothing is held, so the request was really lost.
+		if force_keyframe && !encoder.holding() && (data.is_empty() || !is_keyframe) {
 			keyframe.store(true, Ordering::Release);
 		}
 		if data.is_empty() {
+			share(Share::EncoderDropped, 1);
 			continue;
 		}
 		if !ready.load(Ordering::Acquire) || stop.load(Ordering::Acquire) {
 			continue;
 		}
-		let frame = EncodedFrame {
-			data,
-			timestamp: (origin.elapsed().as_micros() * 90 / 1000) as u32,
-			keyframe: is_keyframe,
-		};
-		if send.try_send(frame).is_err() {
-			keyframe.store(true, Ordering::Release);
-		}
+		deliver(&send, &keyframe, origin, data, is_keyframe);
 	}
 	capture_stop.store(true, Ordering::Release);
 	Ok(())
+}
+
+/// Queues one encoded picture for the transport. A full queue loses it, so the chain must
+/// restart from a keyframe.
+#[cfg(not(target_os = "linux"))]
+fn deliver(
+	send: &tokio::sync::mpsc::Sender<EncodedFrame>,
+	keyframe: &AtomicBool,
+	origin: Instant,
+	data: Vec<u8>,
+	is_keyframe: bool,
+) {
+	use crate::diagnostics::{Share, share};
+	share(Share::Delivered, 1);
+	share(Share::EncodedBytes, data.len() as u64);
+	share(Share::FrameBytesMax, data.len() as u64);
+	share(Share::Keyframes, u64::from(is_keyframe));
+	let frame = EncodedFrame {
+		data,
+		timestamp: (origin.elapsed().as_micros() * 90 / 1000) as u32,
+		keyframe: is_keyframe,
+	};
+	if send.try_send(frame).is_err() {
+		share(Share::ChannelFull, 1);
+		keyframe.store(true, Ordering::Release);
+	}
 }
 
 #[cfg(any(test, not(target_os = "linux")))]
@@ -507,6 +575,29 @@ struct ScreenEncoder {
 
 #[cfg(not(target_os = "linux"))]
 impl ScreenEncoder {
+	/// Whether the hardware encoder still holds submitted pictures (macOS pipelines them).
+	fn holding(&self) -> bool {
+		#[cfg(target_os = "macos")]
+		{
+			self.hardware
+				.as_ref()
+				.is_some_and(|hardware| hardware.holding())
+		}
+		#[cfg(not(target_os = "macos"))]
+		{
+			false
+		}
+	}
+
+	/// A finished picture left in the encoder after input stopped.
+	fn take_ready(&mut self) -> Result<Option<(Vec<u8>, bool)>, &'static str> {
+		#[cfg(target_os = "macos")]
+		if let Some(hardware) = self.hardware.as_mut() {
+			return hardware.take_ready();
+		}
+		Ok(None)
+	}
+
 	fn new(settings: Settings, bitrate: u32) -> Result<Self, &'static str> {
 		let config = crate::video_encode::Config {
 			width: settings.width,

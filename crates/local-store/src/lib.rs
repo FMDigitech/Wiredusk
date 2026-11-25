@@ -112,6 +112,9 @@ pub struct AppPreferences {
 	/// First-run setup finished or skipped; absent in older preferences, so existing installs
 	/// see it once too.
 	pub setup_done: bool,
+	/// Revision of the what's-new notes the owner last saw; absent in older preferences, so
+	/// existing installs see the current notes once.
+	pub patch_notes_seen: u32,
 }
 impl Default for AppPreferences {
 	fn default() -> Self {
@@ -160,6 +163,7 @@ impl Default for AppPreferences {
 			time_format: Default::default(),
 			diagnostics_log: diagnostics::Level::Off,
 			setup_done: false,
+			patch_notes_seen: 0,
 		}
 	}
 }
@@ -253,11 +257,11 @@ fn resolve_data_dir(configured: Option<OsString>, default: Option<PathBuf>) -> R
 fn default_data_dir() -> Option<PathBuf> {
 	#[cfg(feature = "development-data")]
 	{
-		dirs::data_local_dir().map(|root| root.join("serein-development"))
+		dirs::data_local_dir().map(|root| root.join("wiredusk-development"))
 	}
 	#[cfg(not(feature = "development-data"))]
 	{
-		dirs::data_local_dir().map(|root| root.join("serein"))
+		dirs::data_local_dir().map(|root| root.join("wiredusk"))
 	}
 }
 
@@ -2279,6 +2283,7 @@ mod tests {
 		// Preferences saved before the chat switch existed keep server tags in messages.
 		assert!(!legacy.hide_chat_server_tags);
 		assert!(!legacy.setup_done);
+		assert_eq!(legacy.patch_notes_seen, 0);
 		// Existing serialized bindings omit the newly optional diagnostics shortcut.
 		let mut old_bindings = serde_json::to_value(model::Keybinds::default()).unwrap();
 		old_bindings

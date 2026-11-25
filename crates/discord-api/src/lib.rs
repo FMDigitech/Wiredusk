@@ -33,6 +33,7 @@ mod server_integrations;
 mod server_invites;
 mod server_roles;
 mod server_settings;
+mod soundboard;
 pub mod spotify;
 pub mod upload;
 mod user_actions;
@@ -2011,6 +2012,7 @@ impl DiscordApi {
 				request,
 				result: self.edit_profile(user, changes).await,
 			},
+			Command::Soundboard(command) => Event::Soundboard(self.soundboard(command).await),
 			Command::CancelProfile => Event::Failure(Failure::Protocol),
 			Command::MemberSearch(_) | Command::Voice(_) | Command::Members { .. } => {
 				Event::Failure(Failure::Protocol)

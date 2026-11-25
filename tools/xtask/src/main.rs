@@ -305,11 +305,12 @@ fn package() -> Result<(), String> {
 		"serein"
 	};
 	let destination = if cfg!(target_os = "macos") {
-		let app = root.join("Serein.app/Contents");
+		let app = root.join("Wiredusk.app/Contents");
 		std::fs::create_dir_all(app.join("MacOS")).map_err(|e| e.to_string())?;
 		std::fs::copy("packaging/macos/Info.plist", app.join("Info.plist"))
 			.map_err(|e| e.to_string())?;
-		app.join("MacOS").join(exe)
+		// The bundle's executable carries the product name; Cargo still builds `serein`.
+		app.join("MacOS").join("wiredusk")
 	} else {
 		root.join(exe)
 	};
@@ -347,7 +348,7 @@ fn package() -> Result<(), String> {
 		std::fs::copy(file, root.join(file)).map_err(|e| e.to_string())?;
 	}
 	let resources = if cfg!(target_os = "macos") {
-		root.join("Serein.app/Contents/Resources")
+		root.join("Wiredusk.app/Contents/Resources")
 	} else {
 		root.clone()
 	};
@@ -449,7 +450,7 @@ fn package() -> Result<(), String> {
 	if cfg!(target_os = "macos") {
 		// Seal only after every bundle resource has been staged. Ad-hoc signing
 		// needs no identity and makes no Developer ID or notarization claim.
-		let bundle = root.join("Serein.app");
+		let bundle = root.join("Wiredusk.app");
 		let bundle = bundle.to_str().ok_or("Invalid bundle path")?;
 		// An ad-hoc signature's identity is its own hash, so it changes with every build and
 		// macOS keychain grants ("Always Allow") never survive one. A locally configured

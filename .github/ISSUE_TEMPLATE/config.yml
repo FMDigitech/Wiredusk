@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Discord Community Server
-    url: https://discord.gg/UqTDGCENaN
-    about: Join the Serein community Discord server for questions, discussions, and troubleshooting.
   - name: Documentation & Architecture
-    url: https://github.com/ViceVerse-cz/Serein#readme
+    url: https://github.com/FMDigitech/Wiredusk#readme
     about: Consult the README, Discord compatibility matrix, and platform support guides.
+  - name: Report an upstream Serein issue
+    url: https://github.com/ViceVerse-cz/Serein/issues/new/choose
+    about: Problems that also happen in the original Serein client belong to the upstream project.

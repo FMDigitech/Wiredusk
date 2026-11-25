@@ -55,18 +55,18 @@ pub(super) fn run() {
 		.unwrap();
 	assert!(crypto.feedback(&malformed, 42).is_none());
 
-	let mut rate = video::Rate::new(4_000_000, now);
+	let mut rate = video::Rate::new(4_000_000, 4_000_000, now);
 	rate.observe(feedback.loss, feedback.bitrate);
-	assert_eq!(rate.tick(now + Duration::from_secs(1)), Some(1_280_000));
+	assert_eq!(rate.tick(now + Duration::from_secs(1)), Some(1_440_000));
 	assert_eq!(rate.tick(now + Duration::from_secs(2)), None); // No feedback, no growth.
 	rate.observe(Some(0), None);
-	assert_eq!(rate.tick(now + Duration::from_secs(3)), Some(1_344_000));
+	assert_eq!(rate.tick(now + Duration::from_secs(3)), Some(1_512_000));
 	for second in 4..40 {
 		rate.observe(Some(0), Some(2_000_000));
 		rate.tick(now + Duration::from_secs(second));
 		assert!(rate.target <= 2_000_000);
 	}
-	assert_eq!(rate.target, 1_600_000); // REMB reserves 25% wire headroom above encoder target.
+	assert_eq!(rate.target, 1_800_000); // REMB keeps 10% wire headroom above encoder target.
 	for second in 40..80 {
 		rate.observe(Some(0), None);
 		rate.tick(now + Duration::from_secs(second));
@@ -80,10 +80,24 @@ pub(super) fn run() {
 	rate.observe(None, Some(1));
 	rate.tick(now + Duration::from_secs(110));
 	assert_eq!(rate.target, 250_000);
-	let mut low_preset = video::Rate::new(100_000, now);
+	let mut low_preset = video::Rate::new(100_000, 100_000, now);
 	low_preset.observe(Some(255), Some(0));
 	low_preset.tick(now + Duration::from_secs(1));
 	assert_eq!(low_preset.target, 100_000);
+	// A share opens below its ceiling and climbs only on clean feedback.
+	let mut opening = video::Rate::new(7_000_000, 16_000_000, now);
+	assert_eq!(opening.target, 7_000_000);
+	assert_eq!(opening.tick(now + Duration::from_secs(3)), None);
+	for second in 3..60 {
+		opening.observe(Some(0), None);
+		opening.tick(now + Duration::from_secs(second));
+		assert!(opening.target <= 16_000_000);
+	}
+	assert_eq!(opening.target, 16_000_000);
+	assert_eq!(
+		video::Rate::new(20_000_000, 4_000_000, now).target,
+		4_000_000
+	);
 
 	let mut frame = vec![0, 0, 0, 1, 0x65];
 	frame.resize(2500, 7);

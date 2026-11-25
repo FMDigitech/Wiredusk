@@ -25,12 +25,14 @@ mod video_codec;
 mod video_encode;
 mod video_feedback;
 mod video_hevc;
+mod video_path;
 mod video_playout;
 mod video_receive;
 mod video_sps;
 pub use crypto::Identity;
 pub use teardown::wait_for_media_threads;
 pub use transport::{DISCONNECTED_BY_DISCORD, run, run_stream, run_with_identity, watch_stream};
+pub use video_path::{VideoPath, receiving as receiving_video_path, sending as sending_video_path};
 pub use video_receive::{RemoteFrame, VideoSink};
 pub mod camera_video;
 

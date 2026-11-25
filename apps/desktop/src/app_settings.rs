@@ -90,6 +90,12 @@ impl Settings {
 			time_format: ui.time_format,
 			diagnostics_log: ui.diagnostics_log,
 			setup_done: !ui.setup_pending,
+			// A dismissed dialog records the current revision; a pending one keeps the saved value.
+			patch_notes_seen: if ui.patch_notes_pending {
+				self.current.patch_notes_seen
+			} else {
+				ui::patch_notes::REVISION
+			},
 		};
 		if value != self.current {
 			self.state.touched = true;
@@ -150,6 +156,8 @@ impl Settings {
 		ui.diagnostics_log = value.diagnostics_log;
 		// Unreadable preferences fall back to defaults; never nag with setup on every launch.
 		ui.setup_pending = self.loaded && !value.setup_done;
+		// Same rule for the what's-new notes: unreadable preferences must not repeat them.
+		ui.patch_notes_pending = self.loaded && value.patch_notes_seen < ui::patch_notes::REVISION;
 		ui::local_time::set_format(ui.time_format, ui.language);
 	}
 }
@@ -670,6 +678,7 @@ mod tests {
 		ui.auto_idle = defaults.auto_idle;
 		ui.custom_title_bar = defaults.custom_title_bar;
 		ui.setup_pending = !defaults.setup_done;
+		ui.patch_notes_pending = defaults.patch_notes_seen < ui::patch_notes::REVISION;
 		settings.observe(&ui);
 		assert!(
 			!settings.state.touched,

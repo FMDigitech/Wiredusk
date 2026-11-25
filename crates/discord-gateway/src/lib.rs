@@ -145,6 +145,12 @@ fn dispatch_label(name: &str) -> &'static str {
 		"VOICE_CHANNEL_START_TIME_UPDATE",
 		"VOICE_STATE_UPDATE",
 		"VOICE_SERVER_UPDATE",
+		"SOUNDBOARD_SOUNDS",
+		"GUILD_SOUNDBOARD_SOUNDS_UPDATE",
+		"GUILD_SOUNDBOARD_SOUND_CREATE",
+		"GUILD_SOUNDBOARD_SOUND_UPDATE",
+		"GUILD_SOUNDBOARD_SOUND_DELETE",
+		"VOICE_CHANNEL_EFFECT_SEND",
 		"STREAM_CREATE",
 		"STREAM_SERVER_UPDATE",
 		"STREAM_UPDATE",
@@ -624,14 +630,14 @@ impl Diagnostics {
 			.scope
 			.len()
 			.saturating_add(label.len())
-			.saturating_add(11);
+			.saturating_add(13);
 		if self.remaining == 0 || bytes > self.bytes {
 			return;
 		}
 		// Charge attempted output even if stderr is closed or accepts only part of a line.
 		self.remaining -= 1;
 		self.bytes -= bytes;
-		let _ = writeln!(writer, "[Serein {}] {label}", self.scope);
+		let _ = writeln!(writer, "[Wiredusk {}] {label}", self.scope);
 	}
 }
 fn ignored_dispatch_label(name: Option<&str>) -> &'static str {
@@ -2078,6 +2084,8 @@ async fn run_session(
 					}
 					if let Some(channel)=connect && let Some(packet)=calls.channel_info_packet(channel)
 						&& !matches!(timeout(Duration::from_secs(5),socket.send(packet)).await,Ok(Ok(()))) {break;}
+					if let Some(channel)=connect && let Some(packet)=calls.soundboard_packet(channel)
+						&& !matches!(timeout(Duration::from_secs(5),socket.send(packet)).await,Ok(Ok(()))) {break;}
 				}
 
 				_=tokio::time::sleep_until(calls.state_deadline.unwrap_or(ready_deadline)), if calls.state_deadline.is_some() && ready_at.is_some() => {
@@ -2372,7 +2380,7 @@ async fn run_session(
 										calls.users.clear();
 									}
 									"RESUMED" => { emit(Event::Interaction(client_core::interactions::Event::Session(state.session.clone().ok_or(Failure::Protocol)?)))?; emit(Event::Resumed)?; state.failures = 0; ready_at = Some(Instant::now()); },
-									"CALL_CREATE" | "CALL_UPDATE" | "CALL_DELETE" | "CHANNEL_INFO" | "VOICE_CHANNEL_START_TIME_UPDATE" | "VOICE_STATE_UPDATE" | "VOICE_SERVER_UPDATE" | "STREAM_CREATE" | "STREAM_SERVER_UPDATE" | "STREAM_UPDATE" | "STREAM_DELETE" => calls.dispatch(packet.t.as_deref().unwrap_or(""),packet.d.get().as_bytes(),owner_id,&emit)?,
+									"CALL_CREATE" | "CALL_UPDATE" | "CALL_DELETE" | "CHANNEL_INFO" | "VOICE_CHANNEL_START_TIME_UPDATE" | "VOICE_STATE_UPDATE" | "VOICE_SERVER_UPDATE" | "SOUNDBOARD_SOUNDS" | "GUILD_SOUNDBOARD_SOUNDS_UPDATE" | "GUILD_SOUNDBOARD_SOUND_CREATE" | "GUILD_SOUNDBOARD_SOUND_UPDATE" | "GUILD_SOUNDBOARD_SOUND_DELETE" | "VOICE_CHANNEL_EFFECT_SEND" | "STREAM_CREATE" | "STREAM_SERVER_UPDATE" | "STREAM_UPDATE" | "STREAM_DELETE" => calls.dispatch(packet.t.as_deref().unwrap_or(""),packet.d.get().as_bytes(),owner_id,&emit)?,
 									"THREAD_MEMBER_LIST_UPDATE" => {
 										if let Some(active) = &mut active_members {
 											match active.thread_update(packet.d.get().as_bytes()) {
@@ -4041,7 +4049,7 @@ mod member_tests {
 		for _ in 0..1000 {
 			enabled.record_to(label, &mut output);
 		}
-		let line = "[Serein gateway] unsupported dispatch ignored\n";
+		let line = "[Wiredusk gateway] unsupported dispatch ignored\n";
 		assert_eq!(output, line.repeat(64).as_bytes());
 		assert_eq!(enabled.remaining, 0);
 		assert_eq!(enabled.bytes, 8 * 1024 - output.len());
@@ -4050,16 +4058,16 @@ mod member_tests {
 		// Byte accounting includes UTF-8 and formatting, independently of the line cap.
 		output.clear();
 		let mut short = Diagnostics::new("members", true);
-		short.bytes = 20;
+		short.bytes = 22;
 		short.record_to("\u{e9}", &mut output);
 		short.record_to("another line", &mut output);
-		assert_eq!(output, "[Serein members] \u{e9}\n".as_bytes());
+		assert_eq!(output, "[Wiredusk members] \u{e9}\n".as_bytes());
 		assert_eq!((short.remaining, short.bytes), (63, 0));
 		static OVERSIZED: [u8; 8192] = [b'x'; 8192];
 		let mut oversized = Diagnostics::new("gateway", true);
 		oversized.record_to(std::str::from_utf8(&OVERSIZED).unwrap(), &mut output);
 		assert_eq!(oversized.remaining, 64);
-		assert_eq!(output.len(), 20);
+		assert_eq!(output.len(), 22);
 
 		struct Closed;
 		impl std::io::Write for Closed {

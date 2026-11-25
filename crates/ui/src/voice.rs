@@ -1571,7 +1571,12 @@ impl MessagingUi {
 			})
 			.unwrap_or(rect);
 		if !compact {
-			name_badge(ui, content, "Your screen", None, self.badge_opacity());
+			let title = if self.voice_share_encoding.is_empty() || content.width() < 280.0 {
+				"Your screen".to_owned()
+			} else {
+				format!("Your screen · {}", self.voice_share_encoding)
+			};
+			name_badge(ui, content, &title, None, self.badge_opacity());
 		}
 	}
 
@@ -1657,13 +1662,14 @@ impl MessagingUi {
 		};
 		// Even a small strip-sized share names whose screen it is.
 		if content.height() >= 72.0 {
-			name_badge(
-				ui,
-				content,
-				&format!("{name}'s screen"),
-				None,
-				self.badge_opacity(),
-			);
+			// The encoding names whether this machine decodes on its GPU; a narrow tile keeps
+			// only the name.
+			let title = if self.voice_stream_encoding.is_empty() || content.width() < 280.0 {
+				format!("{name}'s screen")
+			} else {
+				format!("{name}'s screen · {}", self.voice_stream_encoding)
+			};
+			name_badge(ui, content, &title, None, self.badge_opacity());
 		}
 		// Fullscreen has no call bar, so it keeps its own small audio and stop actions.
 		if overlay {
@@ -2924,13 +2930,17 @@ impl MessagingUi {
 			crate::i18n::translate("screen-body-frame-rate"),
 			15.0,
 		));
-		let selected = usize::from(self.voice_camera_rate == CameraFrameRate::Fps30);
-		if let Some(selected) = design::segmented(ui, &["15 fps", "30 fps"], selected) {
-			self.voice_camera_rate = if selected == 0 {
-				CameraFrameRate::Fps15
-			} else {
-				CameraFrameRate::Fps30
-			};
+		const RATES: [CameraFrameRate; 3] = [
+			CameraFrameRate::Fps15,
+			CameraFrameRate::Fps30,
+			CameraFrameRate::Fps60,
+		];
+		let selected = RATES
+			.iter()
+			.position(|rate| *rate == self.voice_camera_rate)
+			.unwrap_or(1);
+		if let Some(selected) = design::segmented(ui, &["15 fps", "30 fps", "60 fps"], selected) {
+			self.voice_camera_rate = RATES[selected.min(RATES.len() - 1)];
 		}
 		ui.horizontal(|ui| {
 			ui.spacing_mut().item_spacing.x = 4.0;
@@ -3041,6 +3051,127 @@ impl MessagingUi {
 			.close_behavior(close_behavior)
 			.show(|ui| self.camera_settings_content(ui, demo));
 		trigger.ctx.data_mut(|data| data.insert_temp(id, open));
+	}
+
+	/// The call bar's soundboard: Discord's default sounds, then the server's own.
+	fn soundboard_popup(
+		&mut self,
+		trigger: &egui::Response,
+		state: &mut State,
+		channel: Id,
+		commands: &mut Vec<Command>,
+	) {
+		let id = trigger.id.with("soundboard-open");
+		let mut open = trigger
+			.ctx
+			.data_mut(|data| *data.get_temp_mut_or_default::<bool>(id));
+		if trigger.clicked() {
+			open = !open;
+		}
+		egui::Popup::menu(trigger)
+			.open_bool(&mut open)
+			.style(|_: &mut egui::Style| {})
+			.width(300.0)
+			.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+			.show(|ui| Self::soundboard_content(ui, state, channel, commands));
+		trigger.ctx.data_mut(|data| data.insert_temp(id, open));
+	}
+
+	fn soundboard_content(
+		ui: &mut egui::Ui,
+		state: &mut State,
+		channel: Id,
+		commands: &mut Vec<Command>,
+	) {
+		let colors = design::palette(ui);
+		if let Some(command) = state.request_default_sounds() {
+			commands.push(command);
+		}
+		ui.label(design::semibold(ui, "Soundboard", 15.0).color(colors.text_strong));
+		let reason = if state.demo {
+			Some("Sounds are not played in the offline preview")
+		} else {
+			state.soundboard_unavailable(channel)
+		};
+		if let Some(note) = reason.or(state.soundboard_status()) {
+			ui.label(egui::RichText::new(note).size(12.0).color(colors.muted));
+		}
+		let guild = state.voice.active.as_ref().and_then(|call| call.guild);
+		let server = guild.and_then(|guild| state.guild(guild)).map_or_else(
+			|| "Server sounds".to_owned(),
+			|guild| format!("{} sounds", guild.name),
+		);
+		let now = std::time::Instant::now();
+		let mut clicked = None;
+		let mut next_ready: Option<std::time::Duration> = None;
+		egui::ScrollArea::vertical()
+			.max_height(320.0)
+			.auto_shrink([false, true])
+			.show(ui, |ui| {
+				let sections = [
+					("Default sounds".to_owned(), state.default_sounds()),
+					(
+						server,
+						guild.map_or(&[][..], |guild| state.guild_sounds(guild)),
+					),
+				];
+				for (title, sounds) in sections {
+					ui.add_space(6.0);
+					ui.label(design::medium(ui, &title, 12.0).color(colors.muted));
+					if sounds.is_empty() {
+						let empty = if state.soundboard_loading() {
+							"Loading sounds…"
+						} else {
+							"No sounds available"
+						};
+						ui.label(egui::RichText::new(empty).size(12.0).color(colors.muted));
+						continue;
+					}
+					ui.horizontal_wrapped(|ui| {
+						ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+						for sound in sounds {
+							let cooldown = state.soundboard_cooldown(sound.id, now);
+							if let Some(left) = cooldown {
+								next_ready = Some(next_ready.map_or(left, |old| old.min(left)));
+							}
+							let usable = reason.is_none() && sound.available && cooldown.is_none();
+							let label = match &sound.emoji {
+								Some(model::soundboard::Emoji::Unicode(emoji)) => {
+									format!("{emoji} {}", sound.name)
+								}
+								_ => sound.name.clone(),
+							};
+							let response = ui
+								.add_enabled(
+									usable,
+									egui::Button::new(
+										egui::RichText::new(label.as_str()).size(13.0),
+									)
+									.fill(colors.hover)
+									.corner_radius(8),
+								)
+								.on_disabled_hover_text(match cooldown {
+									Some(left) => format!("Ready in {}s", left.as_secs() + 1),
+									None if !sound.available => {
+										"This sound needs a higher server boost level".to_owned()
+									}
+									None => reason.unwrap_or_default().to_owned(),
+								});
+							if response.clicked() {
+								clicked = Some(sound.clone());
+							}
+						}
+					});
+				}
+			});
+		if let Some(left) = next_ready {
+			ui.ctx().request_repaint_after(left);
+		}
+		if let Some(sound) = clicked
+			&& let Some(command) = state.send_soundboard_sound(channel, &sound, now)
+		{
+			commands.push(command);
+		}
 	}
 
 	fn voice_audio_controls(&mut self, ui: &mut egui::Ui) {
@@ -3524,9 +3655,9 @@ impl MessagingUi {
 		};
 		let bar = ui.max_rect();
 		// A narrow stage sheds secondary controls (view toggles, device chevrons, then
-		// share/more) before anything overlaps; mute, camera and hang-up always stay.
-		let actions = 2.0 * 48.0;
-		let essential = 2.0 * 48.0 + BAR_GAP + HANG_UP;
+		// share) before anything overlaps; mute, deafen, camera and hang-up always stay.
+		let actions = 48.0;
+		let essential = 3.0 * 48.0 + BAR_GAP + HANG_UP;
 		let side = [watched.is_some(), focused, screen_focused]
 			.iter()
 			.filter(|shown| **shown)
@@ -3536,11 +3667,7 @@ impl MessagingUi {
 		let side = if side_shown { side } else { 0.0 };
 		let room = bar.width() - 2.0 * STAGE_MARGIN - if side > 0.0 { side + BAR_GAP } else { 0.0 };
 		let chevrons = room >= 2.0 * 28.0 + actions + BAR_GAP + essential;
-		let media = if chevrons {
-			2.0 * (48.0 + 28.0)
-		} else {
-			2.0 * 48.0
-		};
+		let media = 3.0 * 48.0 + if chevrons { 2.0 * 28.0 } else { 0.0 };
 		let actions_shown = room >= media + BAR_GAP + actions + BAR_GAP + HANG_UP;
 		let width = media
 			+ BAR_GAP + if actions_shown {
@@ -3598,6 +3725,24 @@ impl MessagingUi {
 				);
 				self.voice_settings_popup(&settings, state.demo, true, true);
 			}
+			deafen_clicked = control(
+				ui,
+				if deafened {
+					crate::icons::Icon::HeadphonesSlash
+				} else {
+					crate::icons::Icon::Headphones
+				},
+				48.0,
+				voice_toggles,
+				if deafened { colors.danger } else { STAGE_TEXT },
+				if deafened { "Undeafen" } else { "Deafen" },
+				if deafened {
+					"Turn on call sound"
+				} else {
+					"Turn off call sound and microphone"
+				},
+			)
+			.clicked();
 			camera_clicked = control(
 				ui,
 				if camera {
@@ -3648,31 +3793,6 @@ impl MessagingUi {
 		if actions_shown {
 			pill(&mut row, actions, |ui| {
 				self.screen_share_control(ui, state);
-				let more = control(
-					ui,
-					crate::icons::Icon::More,
-					48.0,
-					true,
-					STAGE_TEXT,
-					"More options",
-					"More call options",
-				);
-				egui::Popup::menu(&more)
-					.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-					.show(|ui| {
-						let label = crate::i18n::translate_if_key(if deafened {
-							"Undeafen"
-						} else {
-							"Deafen"
-						});
-						if ui
-							.add_enabled(voice_toggles, egui::Button::new(label))
-							.clicked()
-						{
-							deafen_clicked = true;
-							ui.close();
-						}
-					});
 			});
 		}
 		// While a watched share is enlarged, the red action stops watching, as in Discord.
@@ -4163,7 +4283,14 @@ impl MessagingUi {
 		};
 		let colors = design::palette(ui);
 		let title = share.title.as_deref().unwrap_or("Your screen");
-		let quality = format!("{}p {}FPS", share.height, share.fps);
+		let quality = if self.voice_share_encoding.is_empty() {
+			format!("{}p {}FPS", share.height, share.fps)
+		} else {
+			format!(
+				"{}p {}FPS · {}",
+				share.height, share.fps, self.voice_share_encoding
+			)
+		};
 		let mut stop = false;
 		egui::Frame::new()
 			.inner_margin(egui::Margin::same(8))
@@ -4391,7 +4518,7 @@ impl MessagingUi {
 				let mut share_clicked = false;
 				ui.horizontal(|ui| {
 					ui.spacing_mut().item_spacing.x = 8.0;
-					let width = ((ui.available_width() - 3.0 * 8.0 - 24.0) / 3.0).max(24.0);
+					let width = ((ui.available_width() - 4.0 * 8.0 - 24.0) / 4.0).max(24.0);
 					camera_clicked = card_action(
 						ui,
 						width,
@@ -4455,10 +4582,27 @@ impl MessagingUi {
 						},
 					)
 					.clicked();
-					if card_action(
+					let soundboard_ready = guild_id.is_some() && (state.demo || connected);
+					let soundboard = card_action(
 						ui,
 						width,
 						crate::icons::Icon::Soundboard,
+						soundboard_ready,
+						false,
+						"Soundboard",
+						if guild_id.is_none() {
+							"The soundboard works in server voice channels"
+						} else if soundboard_ready {
+							"Play a sound for everyone in this channel"
+						} else {
+							"Join the call to use the soundboard"
+						},
+					);
+					self.soundboard_popup(&soundboard, state, channel_id, commands);
+					if card_action(
+						ui,
+						width,
+						crate::icons::Icon::Sparkle,
 						processing,
 						self.voice_processing.effective().suppression != NoiseSuppression::Off,
 						if self.voice_processing.effective().suppression != NoiseSuppression::Off {
@@ -4838,7 +4982,7 @@ fn call_failure(ui: &mut egui::Ui, error: Option<&str>, color: egui::Color32) {
 			.clicked()
 			{
 				ui.ctx()
-					.copy_text(format!("Serein call failed\nReason: {error}"));
+					.copy_text(format!("Wiredusk call failed\nReason: {error}"));
 			}
 			ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
 				ui.add(
@@ -6125,6 +6269,15 @@ mod tests {
 			.center();
 		click(&mut messaging, thirty);
 		assert_eq!(messaging.voice_camera_rate, CameraFrameRate::Fps30);
+		let text = frame(&mut messaging, vec![]);
+		let sixty = text
+			.iter()
+			.find(|(text, _)| text == "60 fps")
+			.expect("Missing 60 fps option")
+			.1
+			.center();
+		click(&mut messaging, sixty);
+		assert_eq!(messaging.voice_camera_rate, CameraFrameRate::Fps60);
 	}
 
 	#[test]

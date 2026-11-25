@@ -170,6 +170,24 @@ controls, including simultaneous speech, additions/removals, ringing/decline/joi
 sharing/viewing, last-peer departure/rejoin, and removal of this account. This local `!fast`
 implementation pass does not establish production readiness or physical media behavior.
 
+## Soundboard (November 25, 2026)
+
+Joining a server voice channel asks the Gateway for that server's sounds (opcode 31); private
+calls have no soundboard. The account card's soundboard button opens Discord's default sounds
+and the server's own. A sound plays through `POST /channels/{id}/send-soundboard-sound`; the
+button is disabled, with the reason, while the call is connecting, the account is server-muted or
+deafened, it is self-deafened, `SPEAK` or `USE_SOUNDBOARD` is missing, or the sound's slot is
+unavailable, and each sound waits a local 5 s cooldown after it is played.
+
+When `VOICE_CHANNEL_EFFECT_SEND` names a sound in the joined channel, one worker thread
+downloads the clip from the Discord CDN, decodes it with the existing symphonia path and plays
+it on the default output. Clips are capped at 512 KiB and 6 s, at most four sound at once, and
+at most 16 clips (4 MiB) stay in memory; nothing is written to disk. Leaving the call or
+deafening silences them. Whether each client plays the clip itself, rather than the voice
+server mixing it into the call, is **unverified**, as is every normal-account use of these
+routes: see `docs/discord-compatibility.md`. No live call, microphone or Discord message was
+used to build or test this.
+
 ## Protocol classification
 
 | Area | Evidence / classification | Verification here |
@@ -503,9 +521,9 @@ In a connected call, select **Share your screen**, choose a display/window, then
 
 Starting this device's share plays Discord's screen-share cue. Selecting **Stop sharing** plays the stop cue. Ending the share by leaving the call or logging out does not. The single screen-share sound switch governs both cues.
 
-Like Discord, the quality row offers every choice, smallest first: 480p (854×480), 720p (1280×720), 1080p (1920×1080), 1440p (2560×1440), 2160p (3840×2160), and Source. A preset is an upper bound: a source that fits inside it keeps its native size, rounded down to even pixels, and is never upscaled; a larger source is scaled into the preset. Source is the native size, limited to 3840×2160. The Linux portal picks its display only after Share, so the choice is sent as a bound and the capture worker narrows it to the picked stream's pixel size. The portal's optional `size` is only a first guess, because it is in logical coordinates and xdg-desktop-portal-hyprland omits it; the `pipewiresrc` negotiated caps decide, and the worker reopens the same encoder at the fitted size. A shared window that is resized is re-fitted once its new size holds for 500 ms, so a smaller window is not upscaled. An encoder that fails on the provisional bound before the size is known is retried at the fitted size rather than skipped. Other sources of unknown size (the macOS picker, the whole X11 desktop) keep 1080p, 720p, and 480p without Source. Frame rate is 15, 30, or 60. 90 and 120 appear only when that monitor's refresh rate is at least 90 Hz or 120 Hz. Windows reads the refresh rate with the current display mode. macOS and the Linux portal do not report it, so those paths keep 15/30/60.
+Like Discord, the quality row offers every choice, smallest first: 480p (854×480), 720p (1280×720), 1080p (1920×1080), 1440p (2560×1440), 2160p (3840×2160), and Source. A preset is an upper bound: a source that fits inside it keeps its native size, rounded down to even pixels, and is never upscaled; a larger source is scaled into the preset. Source is the native size, limited to 3840×2160. The Linux portal and the macOS system picker pick their source only after Share, so the choice is sent as a bound and the capture worker narrows it to the picked source's pixel size. On macOS that size is the picker result's pixel size, and ScreenCaptureKit and VideoToolbox are configured with the fitted size. The portal's optional `size` is only a first guess, because it is in logical coordinates and xdg-desktop-portal-hyprland omits it; the `pipewiresrc` negotiated caps decide, and the worker reopens the same encoder at the fitted size. A shared window that is resized is re-fitted once its new size holds for 500 ms, so a smaller window is not upscaled. An encoder that fails on the provisional bound before the size is known is retried at the fitted size rather than skipped. Other sources of unknown size (the whole X11 desktop) keep 1080p, 720p, and 480p without Source. Frame rate is 15, 30, or 60. 90 and 120 appear only when that monitor's refresh rate is at least 90 Hz or 120 Hz. Windows reads the refresh rate with the current display mode. macOS and the Linux portal do not report it, so those paths keep 15/30/60.
 
-Target bitrate is 2 Mbps at 480p, 4 Mbps at 720p, and 8 Mbps at 1080p for 15 and 30 fps. 60 fps doubles that, 90 fps triples it, and 120 fps quadruples it, with a ceiling of 16 Mbps. Above 1080p the 8 Mbps base scales with pixel count, up to 12 Mbps before the frame-rate multiplier; 2160p uses a 16 Mbps base. Encoder support for these sizes depends on the installed hardware and plugins, and the software fallback costs substantially more CPU.
+Target bitrate is 2 Mbps at 480p, 4 Mbps at 720p, and 8 Mbps at 1080p for 15 and 30 fps. 60 fps doubles that, 90 fps triples it, and 120 fps quadruples it, with a ceiling of 10 Mbps. A 16 Mbps ceiling made a dragged window stutter for a 1440p60 viewer of an owner-operated share and raised Discord's connection warning; the 10 Mbps figure follows a reported official-client rate and is unmeasured. Above 1080p the 8 Mbps base scales with pixel count, up to 12 Mbps before the frame-rate multiplier; 2160p uses a 16 Mbps base. These are ceilings: a share opens at no more than 7 Mbps and climbs 5% a second toward the ceiling only while receiver reports stay below 2% loss or a server estimate (REMB) leaves room, cuts by a fifth at 5% loss, and stays below 90% of the latest server estimate. Discord sends no per-packet congestion feedback to the stream sender, so there is no delay-based estimator. VideoToolbox receives each picture without a `CompleteFrames` flush: AMD's encoder on an Intel Mac (Radeon RX 6900 XT, macOS 26) restarts its GOP after every flush, so every picture was an IDR of about 160 KB at 1440p and a 60 fps share sent 8 to 12 pictures a second. Nor does the encoder wait for each picture: a 1440p encode takes about 17 ms there, longer than a 60 fps interval, which held a share near 50 fps. Pictures are pipelined instead: each call submits one and returns the oldest finished one, in submission order, so output lags input by about one picture. At most eight pictures are unanswered (that encoder answers its first only after about five more), a keyframe asked for while it is full goes with the next accepted picture, and a paused capture still hands on the pictures left in the encoder. Camera encoding shares this path. VideoToolbox places a keyframe at least every four seconds (it was two); each 1440p keyframe is 70-100 KB and takes 30-45 ms to pace out, and a viewer that joins or loses a picture still requests one immediately. With 10% REMB headroom a share granted 9 Mbps targets 8.1 Mbps. VideoToolbox keeps bursts within 1.5x the average over any second. It meets such limits by dropping pictures, so there is no shorter window: a 200 ms window at twice the average halved a dragged window's frame rate on a 1440p60 share. The opening rate is unmeasured against official-client viewers. Encoder support for these sizes depends on the installed hardware and plugins, and the software fallback costs substantially more CPU.
 
 Capture uses macOS 14+ ScreenCaptureKit or Windows Graphics Capture. On macOS,
 Share Screen offers the native `SCContentSharingPicker` to choose one display or
@@ -724,7 +742,7 @@ viewing still require owner-operated validation.
 Native capture prefers the closest supported size to the 1280×720 encoder, with
 a 1280×720 input ceiling (DirectShow preserves its existing 1920×1080 fallback).
 macOS and Windows rank native modes by dimension
-distance, then distance from the selected 15 or 30 fps; macOS explicitly locks the device format
+distance, then distance from the selected 15, 30 or 60 fps; macOS explicitly locks the device format
 and supported frame duration; AVFoundation aspect fitting preserves nonmatching
 native ratios with black bars before the callback. Windows drivers without
 frame-rate metadata retain their bounded fallback and rank after known rates at
@@ -732,8 +750,9 @@ the same resolution. Linux probes each candidate with its effective
 V4L2 interval before ranking it and reapplies the selected interval after the final
 format change. Drivers without interval metadata rank last at the same resolution.
 Capture is converted to 1280×720 (other aspect ratios keep black bars), capped at the
-selected 15 or 30 encoded frames/second, encoded on a worker with a 2.5 Mbit/s target (not
-a measured bandwidth guarantee). The capture rate gate keeps a schedule
+selected 15, 30 or 60 encoded frames/second, encoded on a worker with a 2.5 Mbit/s target
+(4 Mbit/s at 60 fps; not a measured bandwidth guarantee). 60 fps needs a camera mode at
+that rate; a camera without one keeps its closest slower rate at the same size. The capture rate gate keeps a schedule
 that advances one interval per admitted picture and admits a picture up to a quarter
 interval before its slot, decided on arrival before decoding. A device at the selected rate
 is therefore not halved by delivery jitter, while faster devices average at most that rate;
@@ -788,7 +807,7 @@ camera controls. Discovery runs on a worker without starting capture. macOS uses
 ID is session-local. Refresh discovers added/removed devices; a missing selected
 device is reported rather than silently opening another camera. Changing selection
 stops active capture and requires another camera-on click. The camera settings menu
-also offers **15 fps** and **30 fps**, defaulting to 30 for each session. Changing
+also offers **15 fps**, **30 fps** and **60 fps**, defaulting to 30 for each session. Changing
 the rate during a call restarts camera capture at the selected rate; changing it
 during a local preview stops that preview.
 
@@ -851,6 +870,22 @@ pending transition, waiting, announced, capture ready and audio enabled flags se
 plus audio chunks observed in the capture queue before draining. These distinguish
 closed security gates, missing capture data and active outbound video. Tick counts
 reset every report; receiver capture-ready and queued-audio counts are always zero.
+
+`StreamSend` reports also end with a `share:` section for the outgoing video on macOS and
+Windows (Linux capture keeps its `ScreenVideo` report; the transport fields still apply).
+It names the encoded size and frame rate, the encoder target and the transport rate in
+kbit/s, then per-second rates over the report window: `capture_fps` (pictures from screen
+capture, which delivers only changed pictures), `encoded_fps` (pictures the encoder
+finished), `sent_fps` (frames queued for the wire), `encoded_kbps` and `wire_kbps`
+(sealed datagrams, retransmissions excluded). Counters say where a picture was lost:
+`paced` (held to the frame rate), `transport_busy` (three encoded frames still queued),
+`encoder_dropped` (the encoder had nothing finished yet, or dropped a picture), `channel_full`, `awaiting_keyframe`,
+`insecure` and `stale` (a send queue abandoned after 500 ms). Feedback fields count
+reports, NACKed packets, keyframe requests, the worst loss (`loss_max_pct`) and the lowest
+REMB estimate (`remb_min_kbps`, 0 when none arrived). `frame_bytes_max`, `encode_us_max`,
+`drain_ms_max` (queue to last datagram for one frame) and `capture_gap_ms_max` (gaps up
+to one second between captured pictures) are maxima. Counts and sizes only; no media or
+identifiers are recorded.
 Windows also emits `ScreenAudio`: `capture_read` counts successful native buffer reads,
 `capture_queue` counts chunks handed to the stream, `stalls` counts 50-ms event
 timeouts, and `drops` counts packets rejected by the ready/epoch/queue gates. Initial

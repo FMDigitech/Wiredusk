@@ -260,7 +260,7 @@ fn demo_embeds(id: u64) -> Vec<Embed> {
         description: Some("**Native embed preview**\nFormatted descriptions, *useful details*, and a static image.\n[Markdown link](https://example.com/synthetic) · https://example.org".into()),
         url: Some("https://example.com/synthetic".into()),
         color: Some(0x68ada4),
-        author: Some(EmbedAuthor { name: "Serein · synthetic example".into(), ..Default::default() }),
+        author: Some(EmbedAuthor { name: "Wiredusk · synthetic example".into(), ..Default::default() }),
         fields: vec![EmbedField { name:"Interface".into(),value:"Rust + egui".into(),inline:true },EmbedField { name:"Preview".into(),value:"Offline only".into(),inline:true }],
         image: Some(EmbedMedia { url:Some("https://example.com/synthetic-image.png".into()),width:640,height:240,..Default::default() }),
         footer: Some(EmbedFooter { text:"Synthetic content · no service request".into(),..Default::default() }),
@@ -876,6 +876,31 @@ pub fn voice_demo_state() -> State {
 		error: None,
 		reconnecting: None,
 	});
+	let sound = |id: u64, name: &str, emoji: &str, guild: Option<Id>, available: bool| {
+		model::soundboard::Sound::new(
+			Id(id),
+			name.into(),
+			Some(1.0),
+			(None, Some(emoji.into())),
+			guild,
+			Some(available),
+		)
+		.unwrap()
+	};
+	state.load_demo_soundboard(
+		vec![
+			sound(1, "quack", "🦆", None, true),
+			sound(2, "airhorn", "📢", None, true),
+			sound(3, "crickets", "🦗", None, true),
+			sound(4, "cricket chirp", "🌙", None, true),
+		],
+		Id(10),
+		vec![
+			sound(101, "synthetic bell", "🔔", Some(Id(10)), true),
+			sound(102, "synthetic drum", "🥁", Some(Id(10)), true),
+			sound(103, "boosted sting", "✨", Some(Id(10)), false),
+		],
+	);
 	state.select(Id(25));
 	load_page(&mut state, None);
 	state.status = "Offline voice fixture · no microphone or network access";
@@ -1565,7 +1590,7 @@ pub fn seed_stickers(state: &mut State) {
 	state.stickers.recent = vec![guild_stickers[0].clone()];
 	state.stickers.packs = vec![model::StickerPack {
 		id: Id(9200),
-		name: "Serein Friends (synthetic)".into(),
+		name: "Wiredusk Friends (synthetic)".into(),
 		stickers: vec![
 			sticker(9201, "Sleep", None, Some(Id(9200))),
 			sticker(9202, "Hello", None, Some(Id(9200))),

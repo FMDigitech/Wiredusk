@@ -10,7 +10,7 @@ and spacing live in `crates/ui/src/design.rs`; every view resolves colours throu
 
 The `Palette` carries surface roles: `base` (title strip and server rail), `sidebar`
 (channel and member lists), `chat`, `raised` (composer, cards, search field, popovers), `hover`,
-`selected`, `border`, `text_strong`/`text`/`muted`, `link`, `accent` (Serein azure `#1a72e8`),
+`selected`, `border`, `text_strong`/`text`/`muted`, `link`, `accent` (Wiredusk Wire Purple `#7c3aed`),
 presence
 colours, mention colours and an optional two-stop `backdrop` gradient. `canvas` and `surface`
 remain as aliases of `chat` and `sidebar` for older call sites.
@@ -181,7 +181,9 @@ of dark pills (mute with settings chevron, camera, screen share, activities, sou
 and a red hang-up button, a green "In a call" badge in the header, mute/deafen toggles in the
 account card, and a "Voice Connected" panel above it while connected. While this device's
 screen share is capturing, a live section above "Voice Connected" shows the source, chosen
-height/frame rate and a stop control. Activities and soundboard are shown disabled.
+height/frame rate and a stop control. Activities are shown disabled. In a server call the account card's soundboard button opens a
+popup of Discord's default sounds and the server's own, disabled with the reason while the
+account is server-muted, deafened or without permission, and per sound while it cools down.
 
 Settings > Chat also offers an original native adaptation of Equicord's `noBlockedMessages`
 behavior (upstream reference `0d4da19faff378b7f62fd7fd31e78499a5e03e5b`, GPL-3.0-or-later), not

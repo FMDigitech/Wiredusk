@@ -18,11 +18,11 @@ pub enum SourceId {
 }
 
 impl SourceId {
-	/// The Linux portal reports the picked display's size before capture starts, so the
-	/// capture worker sizes the picture then ([`Settings::fitted_to`]). Other sources of
-	/// unknown size never learn it in time.
+	/// The Linux portal and the macOS system picker report the picked source's size before
+	/// capture starts, so the capture worker sizes the picture then
+	/// ([`Settings::fitted_to`]). Other sources of unknown size never learn it in time.
 	pub fn sized_after_pick(self) -> bool {
-		matches!(self, Self::Portal)
+		matches!(self, Self::Portal | Self::SystemPicker)
 	}
 }
 
@@ -46,6 +46,12 @@ pub enum Resolution {
 
 pub const MAX_SHARE_WIDTH: u32 = 3840;
 pub const MAX_SHARE_HEIGHT: u32 = 2160;
+/// Ceiling for every share. Above it, ordinary home uplinks queue scene changes (a dragged
+/// window) and viewers see stutter and Discord's connection warning; Discord's own client is
+/// reported near 10 Mbps.
+const MAX_BIT_RATE: u32 = 10_000_000;
+/// Opening screen-share target, in bits per second.
+const START_BIT_RATE: u32 = 7_000_000;
 
 /// Smallest to largest, so the quality row reads 480p … 2160p, then Source.
 const PRESETS: [Resolution; 5] = [
@@ -180,6 +186,13 @@ impl Settings {
 			&& matches!(self.fps, 15 | 30 | 60 | 90 | 120)
 	}
 
+	/// Where a share starts before the receiver's feedback lets it climb to [`Self::bit_rate`].
+	/// Opening at the ceiling floods a link that cannot carry it, and the viewer sees the lag
+	/// before loss reports can lower it.
+	pub fn start_bit_rate(self) -> u32 {
+		self.bit_rate().min(START_BIT_RATE)
+	}
+
 	pub fn bit_rate(self) -> u32 {
 		let pixels = u64::from(self.width) * u64::from(self.height);
 		let base = if pixels <= 854 * 480 {
@@ -200,7 +213,7 @@ impl Settings {
 			60 => 2,
 			_ => 1,
 		};
-		base.saturating_mul(scale).min(16_000_000)
+		base.saturating_mul(scale).min(MAX_BIT_RATE)
 	}
 }
 

@@ -1,5 +1,39 @@
 # Discord compatibility — checked 2026-09-10
 
+## Voice soundboard — November 25, 2026
+
+The call bar of a joined **server** voice channel has a soundboard. Nothing below has been
+verified against a live normal account; the repository's tests are synthetic.
+
+| Claim | Status |
+| --- | --- |
+| Gateway opcode 31 [Request Soundboard Sounds](https://docs.discord.com/developers/events/gateway-events#request-soundboard-sounds) with `{"guild_ids":[…]}`, sent once after a guild join for that server only | Documented for bots; use by a normal-account session **unverified** |
+| Dispatches `SOUNDBOARD_SOUNDS`, `GUILD_SOUNDBOARD_SOUND_CREATE`/`UPDATE`/`DELETE`, `GUILD_SOUNDBOARD_SOUNDS_UPDATE` | Documented for bots; whether a normal account receives them, and whether READY already carries the lists, **unverified** |
+| Dispatch `VOICE_CHANNEL_EFFECT_SEND` with `sound_id`/`sound_volume` | Documented for bots; delivery to a normal account **unverified** |
+| REST `GET /soundboard-default-sounds` (default sounds, integer or string IDs) | Documented; normal-account use **unverified** |
+| REST `POST /channels/{id}/send-soundboard-sound` with `sound_id` and, for another server's sound, `source_guild_id` | Documented; normal-account use **unverified** |
+| Required permissions `SPEAK` and `USE_SOUNDBOARD` (bit 42), plus `USE_EXTERNAL_SOUNDS` (bit 45) for another server's sound; the sender must not be server-muted, server-deafened or suppressed | Documented; the client also disables the board while self-deafened, which is an **unverified** local choice |
+| Clip download from `https://cdn.discordapp.com/soundboard-sounds/{sound_id}`; clips are at most 512 KiB and 5.2 s | The CDN route and the upload limits are documented; the container format of a served clip and anonymous access are **unverified** |
+| A per-sound send cooldown of 5 s | **Unofficial** local guard only. Discord documents no figure; the service's own limit still answers with a rate-limit failure |
+| Every client downloads and plays the clip itself after `VOICE_CHANNEL_EFFECT_SEND`, including the sender | **Unverified.** It is assumed from how the effect event is shaped; if the voice server mixes the sound into the call instead, local playback would double it |
+
+Bounds and failure behaviour:
+
+- Gateway payloads follow the existing 4 MiB event limit. A sound list holds at most 96 sounds
+  and the default list at most 32; a sound needs a 1–32 character name without control
+  characters and an emoji of at most 32 bytes. An invalid sound is dropped, and an oversized or
+  non-list payload is ignored. Malformed soundboard payloads never stop the Gateway session.
+- Only the joined call's server is reconciled. Events for another server or another voice
+  channel are ignored. Client state keeps at most 8 servers' lists and a fixed byte budget,
+  evicting the least recently updated first; state is cleared on a new session.
+- Playback runs on one worker thread, never in a render or an audio callback. A clip is limited
+  to 512 KiB, 6 s of audio and four sounding at once; at most 16 clips and 4 MiB stay in
+  memory. The download uses HTTPS, no proxy, no redirects, a 15 s timeout and honours a CDN
+  rate-limit wait. Nothing is written to disk. Leaving the call, a deafened call and a
+  stopped session silence every clip.
+- Disabled states (not connected, server-muted or deafened, self-deafened, missing permission,
+  sound slot unavailable, cooldown) are shown in the popup; no request is sent while disabled.
+
 ## Game mentions (October 14, 2026)
 
 The native composer offers `@game`, a searchable game catalog and application references
