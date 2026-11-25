@@ -309,7 +309,7 @@ fn package() -> Result<(), String> {
 		std::fs::create_dir_all(app.join("MacOS")).map_err(|e| e.to_string())?;
 		std::fs::copy("packaging/macos/Info.plist", app.join("Info.plist"))
 			.map_err(|e| e.to_string())?;
-		// The bundle's executable carries the product name; Cargo still builds `serein`.
+		// The bundle's executable carries the product name; Cargo builds `wiredusk`.
 		app.join("MacOS").join("wiredusk")
 	} else {
 		root.join(exe)
