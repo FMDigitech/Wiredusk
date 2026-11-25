@@ -116,6 +116,9 @@ pub fn sources() -> Result<Vec<Source>, &'static str> {
 	capture::sources()
 }
 
+/// Why a share ends when its capture or encoder thread dies without a word.
+const CRASHED: &str = "Screen capture crashed; start sharing again";
+
 pub struct Worker {
 	stop: Arc<AtomicBool>,
 	ready: Arc<AtomicBool>,
@@ -173,38 +176,45 @@ impl Worker {
 				// The MFT event poll and capture pacing sleep 1 ms at a time.
 				let _resolution = crate::timer::Resolution::acquire();
 				let finished_ready = worker_ready.clone();
-				#[cfg(target_os = "linux")]
-				let result = linux::run(
-					settings,
-					worker_stop,
-					worker_ready,
-					worker_keyframe,
-					worker_bitrate,
-					send,
-					audio_send,
-					worker_audio_epoch,
-					worker_preview,
-					worker_status,
-					worker_preview_visible,
-					worker_captured,
-					&wake,
-				)
-				.map_err(Cow::Borrowed);
-				#[cfg(not(target_os = "linux"))]
-				let result = encode_loop(
-					settings,
-					worker_stop,
-					worker_ready,
-					worker_keyframe,
-					worker_bitrate,
-					send,
-					audio_send,
-					worker_audio_epoch,
-					worker_preview,
-					worker_preview_visible,
-					worker_captured,
-					&wake,
-				);
+				let wake_ref = &wake;
+				// A panic in capture or encoding must still report, or the share would look
+				// live for as long as the call lasts.
+				let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+					#[cfg(target_os = "linux")]
+					let result = linux::run(
+						settings,
+						worker_stop,
+						worker_ready,
+						worker_keyframe,
+						worker_bitrate,
+						send,
+						audio_send,
+						worker_audio_epoch,
+						worker_preview,
+						worker_status,
+						worker_preview_visible,
+						worker_captured,
+						wake_ref,
+					)
+					.map_err(Cow::Borrowed);
+					#[cfg(not(target_os = "linux"))]
+					let result = encode_loop(
+						settings,
+						worker_stop,
+						worker_ready,
+						worker_keyframe,
+						worker_bitrate,
+						send,
+						audio_send,
+						worker_audio_epoch,
+						worker_preview,
+						worker_preview_visible,
+						worker_captured,
+						wake_ref,
+					);
+					result
+				}));
+				let result = outcome.unwrap_or(Err(Cow::Borrowed(CRASHED)));
 				finished_ready.store(false, Ordering::Release);
 				// The desktop only shows the latest status, which a later stop overwrites.
 				// Name the cause once so a share that ends by itself is never a mystery.
@@ -262,7 +272,13 @@ impl Worker {
 	/// How the share ended, once it has. The reason is owned because it can carry a Windows
 	/// error code that is only known at run time.
 	pub fn result(&self) -> Option<Result<(), Cow<'static, str>>> {
-		self.done.as_ref()?.try_recv().ok()
+		match self.done.as_ref()?.try_recv() {
+			Ok(result) => Some(result),
+			Err(mpsc::TryRecvError::Empty) => None,
+			// The worker thread is gone without reporting, which only a crash does. Treating
+			// this as "still running" would leave a dead share looking live.
+			Err(mpsc::TryRecvError::Disconnected) => Some(Err(Cow::Borrowed(CRASHED))),
+		}
 	}
 
 	/// One local RGBA image at the captured size, replaced at the chosen frame rate while visible.
@@ -908,6 +924,34 @@ mod tests {
 		oversized.width = 3841;
 		assert!(retain_screen_frame(&mut latest, Some(oversized), true, true).is_err());
 		assert_eq!(latest.unwrap().data, vec![2; 16]);
+	}
+
+	#[test]
+	fn a_worker_that_dies_without_reporting_ends_the_share_instead_of_looking_live() {
+		let worker = |done| Worker {
+			stop: Arc::new(AtomicBool::new(false)),
+			ready: Arc::new(AtomicBool::new(false)),
+			preview: Arc::new(Mutex::new(None)),
+			done: Some(done),
+			#[cfg(target_os = "linux")]
+			status: Arc::new(Mutex::new("")),
+			preview_visible: Arc::new(AtomicBool::new(true)),
+			captured: Arc::new(AtomicBool::new(false)),
+		};
+		// Still running: nothing reported yet.
+		let (_alive, receive) = mpsc::sync_channel(1);
+		assert!(worker(receive).result().is_none());
+		// A reported end is passed on as it came.
+		let (send, receive) = mpsc::sync_channel(1);
+		send.send(Err("selected window closed".into())).unwrap();
+		assert_eq!(
+			worker(receive).result().unwrap().unwrap_err(),
+			"selected window closed"
+		);
+		// The thread is gone without a word, as after a panic.
+		let (send, receive) = mpsc::sync_channel::<Result<(), Cow<'static, str>>>(1);
+		drop(send);
+		assert_eq!(worker(receive).result().unwrap().unwrap_err(), CRASHED);
 	}
 
 	#[test]
