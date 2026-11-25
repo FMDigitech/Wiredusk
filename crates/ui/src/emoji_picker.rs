@@ -1598,9 +1598,10 @@ impl Picker {
 												let (image, name, code, emoji, text) =
 													match (favorite, custom) {
 														(_, Some((_, custom))) => (
-															avatars.custom_image(
+															avatars.custom_emoji(
 																ui.ctx(),
 																custom.id,
+																custom.animated,
 																32.0,
 																demo,
 															),
@@ -1752,9 +1753,10 @@ impl Picker {
 																custom_emoji
 															{
 																(
-																	avatars.custom_image(
+																	avatars.custom_emoji(
 																		ui.ctx(),
 																		emoji.id,
+																		emoji.animated,
 																		32.0,
 																		demo,
 																	),
@@ -3591,6 +3593,83 @@ mod tests {
 		picker.query = "not an emoji name".into();
 		picker.filter();
 		assert!(picker.matches.is_empty());
+	}
+
+	#[test]
+	fn animated_server_emoji_play_in_the_grid_instead_of_showing_a_still() {
+		let mut state = State {
+			guilds: vec![model::Guild {
+				banner: None,
+				default_message_notifications: None,
+				stickers: None,
+				id: Id(1),
+				name: "Synthetic server".into(),
+				icon: None,
+				emojis: Some(
+					[(1, true), (2, false)]
+						.into_iter()
+						.map(|(id, animated)| model::CustomEmoji {
+							id: Id(id),
+							name: format!("emoji_{id}"),
+							animated,
+							available: true,
+							managed: false,
+							roles: Some(vec![]),
+						})
+						.collect(),
+				),
+			}],
+			channels: vec![model::Channel {
+				user_limit: None,
+				slowmode: 0,
+				id: Id(2),
+				guild: None,
+				parent_id: None,
+				position: 0,
+				name: "Synthetic channel".into(),
+				kind: 1,
+				recipients: vec![],
+				member_list_id: None,
+				tags: None,
+				message_count: None,
+				icon: None,
+				last_message: None,
+			}],
+			..State::default()
+		};
+		let mut picker = Picker {
+			open: true,
+			server: Some(Id(1)),
+			channel: Some(Id(2)),
+			generation: state.generation,
+			..Picker::default()
+		};
+		let mut avatars = Avatars::default();
+		avatars.set_animation(true);
+		let mut commands = Vec::new();
+		let ctx = egui::Context::default();
+		for _ in 0..2 {
+			let mut output = ctx.run_ui(
+				egui::RawInput {
+					screen_rect: Some(egui::Rect::from_min_size(
+						egui::Pos2::ZERO,
+						egui::vec2(640.0, 480.0),
+					)),
+					..Default::default()
+				},
+				|ui| {
+					picker.show(ui, &mut state, Id(2), &mut avatars, &mut commands);
+				},
+			);
+			output.textures_delta.clear();
+		}
+		let requests = avatars.take_requests();
+		assert!(
+			requests.contains(&"anim:emoji-1".to_owned()),
+			"{requests:?}"
+		);
+		assert!(!requests.contains(&"emoji-1".to_owned()), "{requests:?}");
+		assert!(requests.contains(&"emoji-2".to_owned()), "{requests:?}");
 	}
 
 	#[test]
