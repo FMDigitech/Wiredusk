@@ -1,0 +1,591 @@
+//! Soundboard of the joined guild call: bounded sound lists, a local send cooldown and the
+//! effect that tells the desktop which clip to play. No audio ever enters this state.
+use crate::{
+	Command as ClientCommand, State,
+	auth::{AuthState, Failure},
+	voice::Phase,
+};
+use model::{
+	Id,
+	permissions::{SPEAK, USE_EXTERNAL_SOUNDS, USE_SOUNDBOARD, VIEW_CHANNEL},
+	soundboard::{MAX_BYTES, MAX_SERVER_SOUNDS, MAX_SERVERS, Sound},
+};
+use std::time::{Duration, Instant};
+
+/// Local spacing between plays of one sound. Discord documents no figure for a normal
+/// account, so this is an unverified guard; the service's own rate limit still applies.
+pub const SEND_COOLDOWN: Duration = Duration::from_secs(5);
+/// Wait before the default sounds are read again after a failure.
+const DEFAULTS_RETRY: Duration = Duration::from_secs(30);
+/// Sounds whose cooldown is remembered at once.
+const MAX_COOLDOWNS: usize = 32;
+
+#[derive(Clone, Copy, Debug)]
+pub enum Command {
+	/// Discord's default sounds (documented REST route).
+	Defaults { request: u64 },
+	/// Play one sound in the joined call. `source_guild` is `None` for a default sound.
+	Send {
+		channel: Id,
+		sound: Id,
+		source_guild: Option<Id>,
+		request: u64,
+	},
+}
+/// A sound somebody played in the call this device is in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Effect {
+	pub channel: Id,
+	pub guild: Option<Id>,
+	pub user: Id,
+	pub sound: Id,
+	pub volume: f32,
+}
+pub enum Event {
+	/// A server's complete list, from the reply to opcode 31 or a bulk update.
+	Sounds {
+		guild: Id,
+		sounds: Vec<Sound>,
+	},
+	Changed(Sound),
+	Deleted {
+		guild: Id,
+		sound: Id,
+	},
+	Defaults {
+		request: u64,
+		result: Result<Vec<Sound>, Failure>,
+	},
+	Effect(Effect),
+	Sent {
+		request: u64,
+		sound: Id,
+		result: Result<(), Failure>,
+	},
+}
+impl Event {
+	pub fn bytes(&self) -> usize {
+		match self {
+			Self::Sounds { sounds, .. } => {
+				sounds.capacity() * size_of::<Sound>()
+					+ sounds.iter().map(Sound::bytes).sum::<usize>()
+			}
+			Self::Changed(sound) => sound.bytes(),
+			Self::Defaults { result, .. } => result.as_ref().map_or(0, |sounds| {
+				sounds.capacity() * size_of::<Sound>()
+					+ sounds.iter().map(Sound::bytes).sum::<usize>()
+			}),
+			_ => 0,
+		}
+	}
+}
+
+#[derive(Default)]
+pub struct Soundboard {
+	defaults: Vec<Sound>,
+	/// `Some(request)` while the default list is being read.
+	loading: Option<u64>,
+	loaded: bool,
+	/// A failed read is not repeated before this.
+	retry: Option<Instant>,
+	/// Most recently updated server last; at most [`MAX_SERVERS`].
+	guilds: Vec<(Id, Vec<Sound>)>,
+	cooldowns: Vec<(Id, Instant)>,
+	pending: Option<(u64, Id)>,
+	status: Option<&'static str>,
+	sequence: u64,
+}
+impl Soundboard {
+	pub(crate) fn reset(&mut self) {
+		*self = Self {
+			sequence: self.sequence,
+			..Self::default()
+		};
+	}
+	fn bytes(&self) -> usize {
+		self.defaults
+			.iter()
+			.chain(self.guilds.iter().flat_map(|(_, sounds)| sounds))
+			.map(Sound::bytes)
+			.sum()
+	}
+	fn replace(&mut self, guild: Id, mut sounds: Vec<Sound>) {
+		sounds.truncate(MAX_SERVER_SOUNDS);
+		self.guilds.retain(|(id, _)| *id != guild);
+		self.guilds.push((guild, sounds));
+		while self.guilds.len() > MAX_SERVERS || self.bytes() > MAX_BYTES {
+			if self.guilds.len() <= 1 {
+				self.guilds.clear();
+				break;
+			}
+			self.guilds.remove(0);
+		}
+	}
+}
+impl State {
+	/// Discord's default sounds, once read.
+	pub fn default_sounds(&self) -> &[Sound] {
+		&self.soundboard.defaults
+	}
+	/// The sounds of `guild`, empty until its list arrives.
+	pub fn guild_sounds(&self, guild: Id) -> &[Sound] {
+		self.soundboard
+			.guilds
+			.iter()
+			.find(|(id, _)| *id == guild)
+			.map_or(&[], |(_, sounds)| sounds)
+	}
+	pub fn soundboard_loading(&self) -> bool {
+		self.soundboard.loading.is_some()
+			|| self
+				.voice
+				.active
+				.as_ref()
+				.and_then(|call| call.guild)
+				.is_some_and(|guild| !self.soundboard.guilds.iter().any(|(id, _)| *id == guild))
+	}
+	pub fn soundboard_status(&self) -> Option<&'static str> {
+		self.soundboard.status
+	}
+	/// Why the soundboard cannot play right now, or `None` when it can.
+	pub fn soundboard_unavailable(&self, channel: Id) -> Option<&'static str> {
+		let call = self
+			.voice
+			.active
+			.as_ref()
+			.filter(|call| call.channel == channel)?;
+		let guild_call = call.guild.is_some();
+		if self.demo || self.auth != AuthState::Authenticated || !self.gateway_connected {
+			return Some("Soundboard unavailable while disconnected");
+		}
+		if !guild_call {
+			return Some("The soundboard works in server voice channels");
+		}
+		if !matches!(call.phase, Phase::Connected | Phase::Waiting) {
+			return Some("Join the call before using the soundboard");
+		}
+		if call.server_muted || call.server_deafened {
+			return Some("You are muted or deafened by the server");
+		}
+		if call.deafened {
+			return Some("Undeafen to use the soundboard");
+		}
+		if self.permission(channel, VIEW_CHANNEL | SPEAK | USE_SOUNDBOARD) != Some(true) {
+			return Some("You need permission to speak and use the soundboard here");
+		}
+		None
+	}
+	/// Whether the server's own sounds are usable here; another server's need an extra bit.
+	pub fn can_use_external_sounds(&self, channel: Id) -> bool {
+		self.permission(channel, USE_EXTERNAL_SOUNDS) == Some(true)
+	}
+	/// Time until `sound` may be played again.
+	pub fn soundboard_cooldown(&self, sound: Id, now: Instant) -> Option<Duration> {
+		self.soundboard
+			.cooldowns
+			.iter()
+			.find(|(id, _)| *id == sound)
+			.and_then(|(_, at)| SEND_COOLDOWN.checked_sub(now.saturating_duration_since(*at)))
+			.filter(|left| !left.is_zero())
+	}
+	/// Reads the default sounds once; the popup calls this each time it opens.
+	pub fn request_default_sounds(&mut self) -> Option<ClientCommand> {
+		if self.soundboard.loaded
+			|| self.soundboard.loading.is_some()
+			|| self.soundboard.retry.is_some_and(|at| Instant::now() < at)
+			|| self.demo
+			|| self.auth != AuthState::Authenticated
+			|| !self.gateway_connected
+		{
+			return None;
+		}
+		self.soundboard.sequence = self.soundboard.sequence.wrapping_add(1);
+		let request = self.soundboard.sequence;
+		self.soundboard.loading = Some(request);
+		Some(ClientCommand::Soundboard(Command::Defaults { request }))
+	}
+	/// Plays `sound` in `channel`. A sound of another server is refused without the documented
+	/// external-sounds permission.
+	pub fn send_soundboard_sound(
+		&mut self,
+		channel: Id,
+		sound: &Sound,
+		now: Instant,
+	) -> Option<ClientCommand> {
+		if let Some(reason) = self.soundboard_unavailable(channel) {
+			self.soundboard.status = Some(reason);
+			return None;
+		}
+		let call = self
+			.voice
+			.active
+			.as_ref()
+			.filter(|call| call.channel == channel)?;
+		let external = sound.guild.is_some_and(|guild| Some(guild) != call.guild);
+		if self.soundboard.pending.is_some()
+			|| !sound.available
+			|| self.soundboard_cooldown(sound.id, now).is_some()
+			|| (external && !self.can_use_external_sounds(channel))
+		{
+			return None;
+		}
+		self.soundboard.sequence = self.soundboard.sequence.wrapping_add(1);
+		let request = self.soundboard.sequence;
+		self.soundboard.pending = Some((request, sound.id));
+		self.soundboard.status = None;
+		let cooldowns = &mut self.soundboard.cooldowns;
+		cooldowns.retain(|(id, at)| {
+			*id != sound.id && now.saturating_duration_since(*at) < SEND_COOLDOWN
+		});
+		if cooldowns.len() >= MAX_COOLDOWNS {
+			cooldowns.remove(0);
+		}
+		cooldowns.push((sound.id, now));
+		Some(ClientCommand::Soundboard(Command::Send {
+			channel,
+			sound: sound.id,
+			source_guild: sound.guild,
+			request,
+		}))
+	}
+	/// Synthetic sound lists for offline fixtures; never read from or sent to Discord.
+	pub fn load_demo_soundboard(&mut self, defaults: Vec<Sound>, guild: Id, sounds: Vec<Sound>) {
+		self.soundboard.defaults = defaults;
+		self.soundboard.loaded = true;
+		self.soundboard.replace(guild, sounds);
+	}
+	pub(crate) fn soundboard_rejected(&mut self, command: Command) {
+		match command {
+			Command::Defaults { request } => {
+				self.apply_soundboard(Event::Defaults {
+					request,
+					result: Err(Failure::Capacity),
+				});
+			}
+			Command::Send { request, sound, .. } => {
+				self.apply_soundboard(Event::Sent {
+					request,
+					sound,
+					result: Err(Failure::Capacity),
+				});
+			}
+		}
+	}
+	pub(crate) fn apply_soundboard(&mut self, event: Event) {
+		if let Err(failure) = self.reconcile_soundboard(event) {
+			self.fail(failure);
+		}
+	}
+	/// A `Failure` that ends the session is returned for the caller to apply.
+	fn reconcile_soundboard(&mut self, event: Event) -> Result<(), Failure> {
+		let active_guild = self.voice.active.as_ref().and_then(|call| call.guild);
+		let board = &mut self.soundboard;
+		match event {
+			Event::Sounds { guild, sounds } => {
+				if Some(guild) == active_guild || board.guilds.iter().any(|(id, _)| *id == guild) {
+					board.replace(guild, sounds);
+				}
+			}
+			Event::Changed(sound) => {
+				if let Some(guild) = sound.guild
+					&& let Some(index) = board.guilds.iter().position(|(id, _)| *id == guild)
+				{
+					let mut sounds = std::mem::take(&mut board.guilds[index].1);
+					match sounds.iter().position(|old| old.id == sound.id) {
+						Some(position) => sounds[position] = sound,
+						None => sounds.push(sound),
+					}
+					board.replace(guild, sounds);
+				}
+			}
+			Event::Deleted { guild, sound } => {
+				if let Some((_, sounds)) = board.guilds.iter_mut().find(|(id, _)| *id == guild) {
+					sounds.retain(|old| old.id != sound);
+				}
+				board.cooldowns.retain(|(id, _)| *id != sound);
+			}
+			Event::Defaults { request, result } => {
+				if board.loading != Some(request) {
+					return Ok(());
+				}
+				board.loading = None;
+				match result {
+					Ok(sounds) => {
+						board.defaults = sounds;
+						board.loaded = true;
+						board.status = None;
+					}
+					Err(failure) if failure.ends_session() && failure != Failure::Capacity => {
+						return Err(failure);
+					}
+					Err(_) => {
+						board.retry = Some(Instant::now() + DEFAULTS_RETRY);
+						board.status = Some("Default sounds could not be loaded");
+					}
+				}
+			}
+			Event::Effect(_) => {}
+			Event::Sent {
+				request,
+				sound,
+				result,
+			} => {
+				if board.pending.is_none_or(|(pending, _)| pending != request) {
+					return Ok(());
+				}
+				board.pending = None;
+				if let Err(failure) = result {
+					// The service refused or never answered: the sound may be tried again.
+					board.cooldowns.retain(|(id, _)| *id != sound);
+					if failure.ends_session() && failure != Failure::Capacity {
+						return Err(failure);
+					}
+					board.status = Some(match failure {
+						Failure::Forbidden => {
+							"Discord refused the sound; check the call permissions"
+						}
+						Failure::RateLimited => "Soundboard is cooling down; try again shortly",
+						_ => "The sound was not played",
+					});
+				}
+			}
+		}
+		Ok(())
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::voice::{Call, Phase};
+
+	fn sound(id: u64, guild: Option<u64>) -> Sound {
+		Sound::new(
+			Id(id),
+			format!("sound {id}"),
+			None,
+			(None, None),
+			guild.map(Id),
+			None,
+		)
+		.unwrap()
+	}
+	fn call(state: &mut State, guild: u64) {
+		state.voice.active = Some(Call {
+			channel: Id(30),
+			guild: Some(Id(guild)),
+			connected_at: None,
+			channel_started_at: None,
+			server_muted: false,
+			server_deafened: false,
+			request: 1,
+			phase: Phase::Connected,
+			muted: false,
+			deafened: false,
+			participants: Vec::new(),
+			camera: false,
+			watching: None,
+			error: None,
+			reconnecting: None,
+		});
+	}
+
+	#[test]
+	fn lists_are_bounded_by_servers_and_bytes_and_reconciled_in_place() {
+		let mut state = State::default();
+		call(&mut state, 1);
+		// Unrequested servers are ignored; the call's server is admitted.
+		state.apply_soundboard(Event::Sounds {
+			guild: Id(9),
+			sounds: vec![sound(1, Some(9))],
+		});
+		assert!(state.guild_sounds(Id(9)).is_empty());
+		let many: Vec<_> = (1..=200).map(|id| sound(id, Some(1))).collect();
+		state.apply_soundboard(Event::Sounds {
+			guild: Id(1),
+			sounds: many,
+		});
+		assert_eq!(state.guild_sounds(Id(1)).len(), MAX_SERVER_SOUNDS);
+		state.apply_soundboard(Event::Changed(sound(500, Some(1))));
+		let mut renamed = sound(2, Some(1));
+		renamed.name = "renamed".into();
+		state.apply_soundboard(Event::Changed(renamed));
+		state.apply_soundboard(Event::Deleted {
+			guild: Id(1),
+			sound: Id(3),
+		});
+		let sounds = state.guild_sounds(Id(1));
+		assert_eq!(
+			sounds.iter().find(|s| s.id == Id(2)).unwrap().name,
+			"renamed"
+		);
+		assert!(sounds.iter().all(|s| s.id != Id(3)));
+		assert!(sounds.len() <= MAX_SERVER_SOUNDS + 1);
+		// Loaded servers are evicted oldest first.
+		for guild in 2..=MAX_SERVERS as u64 + 2 {
+			call(&mut state, guild);
+			state.apply_soundboard(Event::Sounds {
+				guild: Id(guild),
+				sounds: vec![sound(1, Some(guild))],
+			});
+		}
+		assert!(state.soundboard.guilds.len() <= MAX_SERVERS);
+		assert!(state.guild_sounds(Id(1)).is_empty());
+		assert!(state.soundboard.bytes() <= MAX_BYTES);
+	}
+
+	fn joined(bits: u128) -> State {
+		use model::permissions as p;
+		let mut state = State {
+			auth: AuthState::Authenticated,
+			gateway_connected: true,
+			user: Some(model::User {
+				primary_guild: None,
+				cosmetics: None,
+				id: Id(1),
+				name: "Owner".into(),
+				avatar: None,
+				webhook: false,
+				kind: Default::default(),
+				discriminator: 0,
+			}),
+			guilds: vec![model::Guild {
+				banner: None,
+				default_message_notifications: None,
+				stickers: None,
+				id: Id(10),
+				name: "Synthetic".into(),
+				icon: None,
+				emojis: None,
+			}],
+			channels: vec![model::Channel {
+				user_limit: None,
+				slowmode: 0,
+				id: Id(21),
+				guild: Some(Id(10)),
+				kind: 2,
+				name: "Room".into(),
+				last_message: None,
+				parent_id: None,
+				position: 0,
+				recipients: vec![],
+				icon: None,
+				member_list_id: None,
+				tags: None,
+				message_count: None,
+			}],
+			..State::default()
+		};
+		state
+			.permissions
+			.replace(p::Snapshot {
+				guilds: vec![p::Guild {
+					id: Id(10),
+					owner: Some(Id(99)),
+					roles: Some(vec![p::Role {
+						id: Id(10),
+						bits,
+						name: String::new(),
+						color: 0,
+						secondary_color: None,
+						tertiary_color: None,
+						position: 0,
+						hoist: false,
+						managed: false,
+					}]),
+					member: Some(p::Member {
+						roles: vec![],
+						timeout_until: None,
+					}),
+				}],
+				channels: vec![p::Channel {
+					id: Id(21),
+					guild: Id(10),
+					overwrites: Some(vec![]),
+				}],
+			})
+			.unwrap();
+		assert!(state.start_call(Id(21), false).is_some());
+		state.voice.active.as_mut().unwrap().phase = Phase::Connected;
+		state
+	}
+
+	#[test]
+	fn a_play_needs_permission_and_a_clear_voice_state_and_each_sound_cools_down() {
+		use model::permissions as p;
+		let base = p::VIEW_CHANNEL | p::CONNECT | p::SPEAK;
+		let quack = sound(10, Some(10));
+		let now = Instant::now();
+		let mut state = joined(base);
+		assert!(state.send_soundboard_sound(Id(21), &quack, now).is_none());
+		assert!(state.soundboard_status().is_some());
+
+		let mut state = joined(base | p::USE_SOUNDBOARD);
+		let Some(crate::Command::Soundboard(Command::Send {
+			request,
+			source_guild,
+			..
+		})) = state.send_soundboard_sound(Id(21), &quack, now)
+		else {
+			panic!("an allowed sound is sent");
+		};
+		assert_eq!(source_guild, Some(Id(10)));
+		// One request at a time, and the same sound waits out its cooldown.
+		assert!(
+			state
+				.send_soundboard_sound(Id(21), &sound(11, Some(10)), now)
+				.is_none()
+		);
+		state.apply_soundboard(Event::Sent {
+			request,
+			sound: Id(10),
+			result: Ok(()),
+		});
+		assert!(state.send_soundboard_sound(Id(21), &quack, now).is_none());
+		assert!(
+			state
+				.soundboard_cooldown(Id(10), now + Duration::from_secs(1))
+				.is_some()
+		);
+		assert!(
+			state
+				.soundboard_cooldown(Id(10), now + SEND_COOLDOWN)
+				.is_none()
+		);
+		assert!(
+			state
+				.send_soundboard_sound(Id(21), &quack, now + SEND_COOLDOWN)
+				.is_some()
+		);
+
+		// A refused play frees the sound at once; another server's sound needs its own bit.
+		let mut state = joined(base | p::USE_SOUNDBOARD);
+		let Some(crate::Command::Soundboard(Command::Send { request, .. })) =
+			state.send_soundboard_sound(Id(21), &quack, now)
+		else {
+			panic!("an allowed sound is sent");
+		};
+		state.apply_soundboard(Event::Sent {
+			request,
+			sound: Id(10),
+			result: Err(Failure::Forbidden),
+		});
+		assert!(state.soundboard_cooldown(Id(10), now).is_none());
+		assert!(
+			state
+				.send_soundboard_sound(Id(21), &sound(12, Some(77)), now)
+				.is_none()
+		);
+		assert!(
+			state
+				.send_soundboard_sound(Id(21), &sound(1, None), now)
+				.is_some()
+		);
+
+		// Server mute and deafen disable the board without touching permissions.
+		let mut state = joined(base | p::USE_SOUNDBOARD);
+		state.voice.active.as_mut().unwrap().server_muted = true;
+		assert!(state.soundboard_unavailable(Id(21)).is_some());
+		assert!(state.send_soundboard_sound(Id(21), &quack, now).is_none());
+	}
+}

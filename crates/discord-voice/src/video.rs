@@ -119,6 +119,7 @@ impl Pacer {
 }
 
 /// Conservative loss-based control, with REMB as a ceiling and no growth without feedback.
+/// It opens at `start` and climbs toward `maximum` only while feedback stays clean.
 pub(crate) struct Rate {
 	pub target: u32,
 	maximum: u32,
@@ -129,9 +130,9 @@ pub(crate) struct Rate {
 	estimate: Option<u32>,
 }
 impl Rate {
-	pub fn new(maximum: u32, now: Instant) -> Self {
+	pub fn new(start: u32, maximum: u32, now: Instant) -> Self {
 		Self {
-			target: maximum,
+			target: start.clamp(250_000.min(maximum), maximum),
 			maximum,
 			at: now,
 			last_congestion: now,
@@ -145,8 +146,10 @@ impl Rate {
 			self.loss = Some(self.loss.map_or(loss, |old| old.max(loss)));
 		}
 		if let Some(estimate) = estimate {
-			// REMB describes the wire rate; leave room for RTP/AEAD and bounded repairs.
-			let estimate = (u64::from(estimate) * 4 / 5) as u32;
+			// REMB describes the wire rate; leave room for RTP/AEAD and bounded repairs. The
+			// encoded rate runs about 3% under the wire rate, so a tenth is ample; a fifth left
+			// a 1440p60 share at 7.2 of the 9 Mbps Discord's server granted.
+			let estimate = (u64::from(estimate) * 9 / 10) as u32;
 			self.estimate = Some(self.estimate.map_or(estimate, |old| old.min(estimate)));
 		}
 	}

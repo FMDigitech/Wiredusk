@@ -9,11 +9,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 	match std::env::args().nth(1).as_deref() {
 		Some("15") => probe(CameraFrameRate::Fps15),
 		Some("30") | None => probe(CameraFrameRate::Fps30),
+		Some("60") => probe(CameraFrameRate::Fps60),
 		Some("cycle") => {
 			probe(CameraFrameRate::Fps15)?;
-			probe(CameraFrameRate::Fps30)
+			probe(CameraFrameRate::Fps30)?;
+			probe(CameraFrameRate::Fps60)
 		}
-		_ => Err("Choose 15, 30, or cycle".into()),
+		_ => Err("Choose 15, 30, 60, or cycle".into()),
 	}
 }
 

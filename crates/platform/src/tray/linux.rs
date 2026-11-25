@@ -59,7 +59,7 @@ impl Tray {
 		let worker_events = events.clone();
 		runtime.spawn(async move {
 			let Ok(icon) = image::load_from_memory_with_format(
-				include_bytes!("../../../../assets/brand/serein-tray.png"),
+				include_bytes!("../../../../assets/brand/wiredusk-tray.png"),
 				image::ImageFormat::Png,
 			) else {
 				worker_events.push(Event::Unavailable);
@@ -306,7 +306,7 @@ impl ksni::Tray for Item {
 		"serein".into()
 	}
 	fn title(&self) -> String {
-		"Serein".into()
+		"Wiredusk".into()
 	}
 	fn icon_name(&self) -> String {
 		// Empty when no host theme icon exists. The pixmap then carries the mark.

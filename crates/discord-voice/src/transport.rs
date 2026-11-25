@@ -1504,12 +1504,13 @@ async fn run_stream_inner(
 	let mut sequence = u16::from_be_bytes([random[0], random[1]]);
 	let mut rtx_sequence = u16::from_be_bytes([random[2], random[3]]);
 	let mut history = crate::video::History::default();
-	let mut rate = crate::video::Rate::new(
-		video
-			.as_ref()
-			.map_or(250_000, |video| video.settings.bit_rate()),
-		Instant::now(),
-	);
+	let (start, maximum) = video.as_ref().map_or((250_000, 250_000), |video| {
+		(video.settings.start_bit_rate(), video.settings.bit_rate())
+	});
+	let mut rate = crate::video::Rate::new(start, maximum, Instant::now());
+	use crate::diagnostics::{Share, share};
+	// When the frame in `outgoing` was queued, for the slowest-drain counter.
+	let mut frame_queued_at: Option<Instant> = None;
 	let mut heartbeat_ms = None;
 	let mut heartbeat_at = Instant::now();
 	let mut heartbeat_nonce = 0u64;
@@ -1551,6 +1552,8 @@ async fn run_stream_inner(
 			}
 		}
 		if outgoing.stale(Instant::now()) {
+			share(Share::Stale, 1);
+			frame_queued_at = None;
 			outgoing.clear();
 			history.clear();
 			outgoing_keyframe = false;
@@ -1577,12 +1580,19 @@ async fn run_stream_inner(
 					&& let Some(packet)=history.repair(rtx_ssrc,&mut rtx_sequence,now) {
 					// The original DAVE ciphertext is reused; the transport nonce is always fresh.
 					udp_failures.send(socket,&crypto.seal(&packet.header,&packet.payload)?,"Stream retransmission failed")?;
+					share(Share::RtxPackets,1);
 				}
 				for packet in outgoing.next_batch(now,rate.target) {
-					udp_failures.send(socket,&crypto.seal(&packet.header,&packet.payload)?,"Stream UDP send failed")?;
+					let sealed=crypto.seal(&packet.header,&packet.payload)?;
+					udp_failures.send(socket,&sealed,"Stream UDP send failed")?;
+					share(Share::RtpPackets,1);
+					share(Share::RtpBytes,sealed.len() as u64);
 					if rtx_ssrc!=0 {history.remember(packet,now);}
 				}
 				metrics.finish(crate::diagnostics::Stage::VideoSend,start);
+				if outgoing.is_empty() && let Some(queued)=frame_queued_at.take() {
+					share(Share::DrainMsMax,queued.elapsed().as_millis() as u64);
+				}
 				if outgoing.is_empty() && outgoing_keyframe {
 					if awaiting_keyframe {emit(Status::Ready{privacy_code:dave.session.voice_privacy_code().unwrap_or_default().into()}).map_err(|_|"Stream interface closed")?;}
 					awaiting_keyframe=false;
@@ -1639,6 +1649,7 @@ async fn run_stream_inner(
 				if secure && let Some(video)=&video && let Some(target)=rate.tick(now) {
 					video.bitrate.store(target,Ordering::Release);
 				}
+				if video.is_some() {share(Share::RateKbps,u64::from(rate.target/1000));}
 				if secure && !announced {
 					invalidate_stream(&mut video, &mut share_audio);
 					if let Some(video)=&video {
@@ -1775,13 +1786,15 @@ async fn run_stream_inner(
 				let Some(frame)=frame else {return Ok(());};
 				if frame.data.len()>2*1024*1024 {return Err("Encoded stream frame exceeds the sharing limit");}
 				let secure=announced&&dave.ready&&dave.session.is_ready()&&!dave.transitioning()&&encryption.is_some()&&!discovering&&video.as_ref().is_some_and(|video|video.ready.load(Ordering::Acquire));
-				if !secure {awaiting_keyframe=true;invalidate_stream(&mut video, &mut share_audio);continue;}
-				if awaiting_keyframe && !frame.keyframe {continue;}
+				if !secure {share(Share::Insecure,1);awaiting_keyframe=true;invalidate_stream(&mut video, &mut share_audio);continue;}
+				if awaiting_keyframe && !frame.keyframe {share(Share::AwaitingKeyframe,1);continue;}
 				let start=metrics.start();
 				let normalized=crate::video_sps::normalize(&frame.data)?;
 				let encrypted=dave.session.encrypt(davey::MediaType::VIDEO,davey::Codec::H264,&normalized).map_err(|_|"DAVE H264 encryption failed")?;
 				let packets=crate::video::packetize(&encrypted,&mut sequence,frame.timestamp,video_ssrc)?;
 				outgoing.queue(packets,Instant::now());
+				frame_queued_at=Some(Instant::now());
+				share(Share::Queued,1);
 				outgoing_keyframe=frame.keyframe;
 				metrics.finish(crate::diagnostics::Stage::VideoSend,start);
 			},
@@ -1800,6 +1813,11 @@ async fn run_stream_inner(
 					if announced && dave.ready && !dave.transitioning() && video.ready.load(Ordering::Acquire) {
 						let now=Instant::now();
 						rate.observe(feedback.loss,feedback.bitrate);
+						share(Share::Feedback,1);
+						share(Share::Nacked,feedback.nacks.len() as u64);
+						share(Share::PliReceived,u64::from(feedback.keyframe));
+						if let Some(loss)=feedback.loss {share(Share::LossMax,u64::from(loss));}
+						if let Some(estimate)=feedback.bitrate {share(Share::RembMinKbps,u64::from(estimate/1000).max(1));}
 						let missing=if rtx_ssrc!=0 {history.request(&feedback.nacks,now)} else {!feedback.nacks.is_empty()};
 						if (feedback.keyframe || missing) && now>=next_keyframe {
 							video.keyframe.store(true,Ordering::Release);

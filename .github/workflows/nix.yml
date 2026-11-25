@@ -73,5 +73,5 @@ jobs:
       - name: Verify macOS app bundle
         if: runner.os == 'macOS'
         run: |
-          test -x result/Applications/Serein.app/Contents/MacOS/serein
-          plutil -lint result/Applications/Serein.app/Contents/Info.plist
+          test -x result/Applications/Wiredusk.app/Contents/MacOS/serein
+          plutil -lint result/Applications/Wiredusk.app/Contents/Info.plist

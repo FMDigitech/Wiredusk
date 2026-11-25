@@ -13,6 +13,8 @@ pub(crate) mod video_av1;
 pub(crate) mod video_codec;
 #[path = "../src/video_hevc.rs"]
 pub(crate) mod video_hevc;
+#[path = "../src/video_path.rs"]
+pub(crate) mod video_path;
 #[path = "../src/video_receive.rs"]
 pub(crate) mod video_receive;
 pub use presentation::{PlaybackFrame, Presentation};

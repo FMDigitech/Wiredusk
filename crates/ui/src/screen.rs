@@ -661,7 +661,7 @@ mod tests {
 		};
 		let picked = bound.fitted_to(2560, 1440);
 		assert_eq!((picked.width, picked.height), (2560, 1440));
-		assert!(picked.bit_rate() < bound.bit_rate());
+		assert!(bound.fitted_to(1280, 720).bit_rate() < bound.bit_rate());
 		// A picked display larger than the bound keeps its shape; an unknown one keeps the bound.
 		let ultrawide = bound.fitted_to(5120, 1440);
 		assert_eq!((ultrawide.width, ultrawide.height), (3840, 1080));
@@ -677,26 +677,31 @@ mod tests {
 
 	#[test]
 	fn system_picker_offers_every_choice_and_starts_with_the_bound() {
-		let mut picker = ScreenUi {
-			selected: Some(SourceId::Portal),
-			sources: vec![Source {
-				id: SourceId::Portal,
-				name: "Choose in the system picker".into(),
-				width: 0,
-				height: 0,
-				refresh_hz: 0,
-			}],
-			..Default::default()
-		};
-		picker.align_quality();
-		picker.resolution = Resolution::Source;
-		let settings = picker.settings().unwrap();
-		assert_eq!((settings.width, settings.height), (3840, 2160));
-		picker.resolution = Resolution::Preset {
-			width: 2560,
-			height: 1440,
-		};
-		let settings = picker.settings().unwrap();
-		assert_eq!((settings.width, settings.height), (2560, 1440));
+		// Both pickers size the share only after Share; the macOS one used to stop at 1080p.
+		for id in [SourceId::Portal, SourceId::SystemPicker] {
+			let mut picker = ScreenUi {
+				selected: Some(id),
+				sources: vec![Source {
+					id,
+					name: "Choose in the system picker".into(),
+					width: 0,
+					height: 0,
+					refresh_hz: 0,
+				}],
+				..Default::default()
+			};
+			picker.align_quality();
+			let offered: Vec<_> = offered_resolutions(0, 0, picker.sized_after_pick()).collect();
+			assert!(offered.contains(&Resolution::Source), "{id:?}: {offered:?}");
+			picker.resolution = Resolution::Source;
+			let settings = picker.settings().unwrap();
+			assert_eq!((settings.width, settings.height), (3840, 2160), "{id:?}");
+			picker.resolution = Resolution::Preset {
+				width: 2560,
+				height: 1440,
+			};
+			let settings = picker.settings().unwrap();
+			assert_eq!((settings.width, settings.height), (2560, 1440), "{id:?}");
+		}
 	}
 }

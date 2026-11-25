@@ -139,10 +139,11 @@ fn await_picker<T>(
 	}
 }
 
+/// The picked content and its size in pixels.
 fn choose_with_system_picker(
 	stop: &AtomicBool,
 	teardown: &AtomicBool,
-) -> Result<SCContentFilter, &'static str> {
+) -> Result<(SCContentFilter, (u32, u32)), &'static str> {
 	let mut config = SCContentSharingPickerConfiguration::try_new()
 		.ok_or("The macOS sharing picker requires macOS 14 or newer")?;
 	config.set_allowed_picker_modes(&[
@@ -182,7 +183,7 @@ fn choose_with_system_picker(
 		SCContentSharingPicker::deactivate();
 		return Err("Selected screen or window is unavailable or too large");
 	}
-	Ok(picked.filter())
+	Ok((picked.filter(), (width, height)))
 }
 
 struct Handler {
@@ -406,6 +407,7 @@ impl Drop for PickerSession {
 pub(crate) struct Capture {
 	stream: SCStream,
 	_system_picker: PickerSession,
+	settings: Settings,
 }
 
 impl Capture {
@@ -418,6 +420,7 @@ impl Capture {
 		audio_epoch: Arc<std::sync::atomic::AtomicU64>,
 		teardown: Arc<AtomicBool>,
 	) -> Result<Self, &'static str> {
+		let mut settings = settings;
 		initialize();
 		if settings.width == 0
 			|| settings.height == 0
@@ -430,7 +433,13 @@ impl Capture {
 		// Own the picker before selection so every later error/cancellation deactivates it.
 		let system_picker = PickerSession(settings.source == SourceId::SystemPicker);
 		let filter = match settings.source {
-			SourceId::SystemPicker => choose_with_system_picker(&stop, &teardown)?,
+			SourceId::SystemPicker => {
+				// The quality row chose a bound before the pick; size the picture to the
+				// picked content now, never upscaling it.
+				let (filter, (width, height)) = choose_with_system_picker(&stop, &teardown)?;
+				settings = settings.fitted_to(width, height);
+				filter
+			}
 			SourceId::Display(id) => {
 				let content =
 					SCShareableContent::get().map_err(|_| "Screen recording permission denied")?;
@@ -532,7 +541,13 @@ impl Capture {
 		Ok(Self {
 			stream,
 			_system_picker: system_picker,
+			settings,
 		})
+	}
+
+	/// The settings capture runs with: the requested ones, fitted to a system-picker pick.
+	pub(crate) fn settings(&self) -> Settings {
+		self.settings
 	}
 }
 

@@ -1,47 +1,68 @@
-# Serein
+<p align="center">
+  <img src="assets/brand/wiredusk-1024.png" alt="Wiredusk icon" width="128" />
+</p>
+
+# Wiredusk
 
 <p align="center">
-  <a href="https://github.com/ViceVerse-cz/Serein">
-    <img src="docs/preview.png" alt="Serein Native Discord Client" width="900" style="max-width: 100%; height: auto; border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.3);" />
-  </a>
+  <strong>A lightweight, native Discord desktop client written in Rust (egui and wgpu), tuned for macOS and Hackintosh.</strong>
 </p>
 
 <p align="center">
-  <strong>A lightweight, native Discord desktop client written in Rust, powered by egui and wgpu.</strong>
-</p>
-
-<h3 align="center">
-  <a href="https://discord.gg/UqTDGCENaN">💬 Join our Discord server for updates</a>
-</h3>
-
-<p align="center">
-  <a href="#downloads--installation"><strong>📦 Downloads</strong></a> &nbsp;•&nbsp;
-  <a href="#highlights"><strong>⚡ Highlights</strong></a> &nbsp;•&nbsp;
-  <a href="#feature-showcase"><strong>✨ Showcase</strong></a> &nbsp;•&nbsp;
-  <a href="#measured-performance-vs-official-discord"><strong>📊 Benchmarks</strong></a> &nbsp;•&nbsp;
-  <a href="#quick-start"><strong>🛠️ Quick Start</strong></a> &nbsp;•&nbsp;
-  <a href="#feature-matrix"><strong>📋 Features</strong></a> &nbsp;•&nbsp;
-  <a href="#architecture-overview"><strong>🏗️ Architecture</strong></a>
-</p>
-
-<p align="center">
-  <a href="https://discord.gg/UqTDGCENaN"><img src="https://img.shields.io/badge/Discord-Join%20our%20Discord%20server%20for%20updates-5865F2?logo=discord&logoColor=white" alt="Discord" /></a>
-  <a href="https://github.com/ViceVerse-cz/Serein/releases"><img src="https://img.shields.io/github/v/release/ViceVerse-cz/Serein?label=release&color=blue" alt="GitHub Release" /></a>
-  <a href="Cargo.toml"><img src="https://img.shields.io/badge/rust-1.99.1_pinned-blue.svg?logo=rust" alt="Rust 1.99.1 Pinned" /></a>
-  <a href="crates/ui"><img src="https://img.shields.io/badge/ui-egui%20%2F%20wgpu-orange.svg" alt="UI egui/wgpu" /></a>
-  <a href="docs/platform-support.md"><img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-informational.svg" alt="Platform Support" /></a>
+  <a href="https://github.com/FMDigitech/Wiredusk/releases"><img src="https://img.shields.io/github/v/release/FMDigitech/Wiredusk?label=release&color=7C3AED" alt="GitHub Release" /></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/rust-1.99.1_pinned-5630A4.svg?logo=rust" alt="Rust 1.99.1 Pinned" /></a>
+  <a href="crates/ui"><img src="https://img.shields.io/badge/ui-egui%20%2F%20wgpu-7C3AED.svg" alt="UI egui/wgpu" /></a>
+  <a href="docs/platform-support.md"><img src="https://img.shields.io/badge/platform-macOS%20Intel%20%7C%20Apple%20Silicon-C4B1FF.svg" alt="Platform Support" /></a>
   <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-green.svg" alt="License: MIT or Apache-2.0" /></a>
 </p>
 
 ---
 
+> [!NOTE]
+> **Wiredusk is a fork of [Serein](https://github.com/ViceVerse-cz/Serein)** by ViceVerse-cz and its contributors. It keeps Serein's MIT OR Apache-2.0 licences and copyright notices, and it is not the official Serein project. Changes made here are listed below.
+
 > [!WARNING]
 > **Unofficial and not endorsed by Discord.**
-> Serein communicates directly with Discord's public gateway and REST endpoints for your existing account. Automating normal accounts outside the official OAuth2/bot API violates Discord's Terms of Service and carries risk of account termination. Technical interoperability does not imply platform approval. Review the [compatibility matrix](docs/discord-compatibility.md) and [authentication guide](docs/authentication.md) before use.
+> Wiredusk communicates directly with Discord's public gateway and REST endpoints for your existing account. Automating normal accounts outside the official OAuth2/bot API violates Discord's Terms of Service and carries risk of account termination. Technical interoperability does not imply platform approval. Review the [compatibility matrix](docs/discord-compatibility.md) and [authentication guide](docs/authentication.md) before use.
 
 ---
 
-## Downloads & Installation
+## What Wiredusk changes
+
+- **Hackintosh and AMD screen sharing.** Screen sharing and the camera encode with VideoToolbox hardware encoding, pipelined so a 1440p60 share is not held back by the encoder. Shares open at 7 Mbps, climb while the connection stays clean and cap at 10 Mbps. Sharing above 1080p, a 60 fps camera and a Deafen button in the call bar are included. Results depend on your GPU, macOS version and drivers; not every configuration has been tested.
+- **Own identity.** New name, icon and violet palette (Midnight `#21113F`, Deep Violet `#5630A4`, Wire Purple `#7C3AED`, Lavender `#C4B1FF`), its own bundle identifier (`com.fmdigitech.wiredusk`), saved-login service and data folder, so it can sit beside Serein.
+- **What's new dialog.** A one-time notes dialog after an update, like the official client's, listing Wiredusk's changes and the latest Serein upstream changes. It is stored as a device preference and shown again only when the notes change.
+- **Upstream changes.** Serein's own fixes and features are merged in as they land.
+
+## Install on macOS (Intel and Apple Silicon)
+
+Wiredusk currently focuses on macOS, on both Intel (`x86_64`, including Hackintosh) and Apple Silicon (`arm64`). Signed and notarized builds for both are meant to be published on the [Releases](https://github.com/FMDigitech/Wiredusk/releases) page as `wiredusk-<version>-macOS-X64.zip` and `wiredusk-<version>-macOS-ARM64.zip`. Until the first release is out, build the app bundle from source:
+
+```sh
+cargo xtask package   # writes dist/Wiredusk.app, ad-hoc signed
+```
+
+Prerequisites are listed under [Quick Start](#quick-start). Wiredusk keeps its data in `~/Library/Application Support/wiredusk`.
+
+## Windows and Linux
+
+For now Wiredusk concentrates on the macOS version, Intel and Apple Silicon, and does not publish Windows or Linux builds. On those systems use the original Serein client from the [Serein releases page](https://github.com/ViceVerse-cz/Serein/releases). The source here still builds on Windows and Linux, but those builds and their installers are untested in this fork.
+
+## Staying in sync with Serein
+
+```sh
+git remote add upstream https://github.com/ViceVerse-cz/Serein.git   # once
+git fetch upstream && git merge upstream/main
+```
+
+Only visible branding is renamed (app name, icon, bundle identifier, release names). Crate names, environment variables such as `SEREIN_DATA_DIR`, and the `.serein-extension` file format keep their upstream names so merges stay small. To send a fix back to Serein, branch from `upstream/main`, cherry-pick the commits and open a pull request there.
+
+---
+
+## Installers for other platforms (upstream Serein)
+
+> [!IMPORTANT]
+> The installers, package repositories, Homebrew cask and Flatpak below are **Serein's own, built by the upstream project**, not Wiredusk builds. They are kept for reference; download them from the [Serein releases page](https://github.com/ViceVerse-cz/Serein/releases).
 
 Pre-compiled releases for macOS, Linux, and Windows are published on GitHub [Releases](https://github.com/ViceVerse-cz/Serein/releases).
 
@@ -291,17 +312,17 @@ Download `serein-<version>-macOS-ARM64.zip` from [Releases](https://github.com/V
 
 > **Testing Scenario:** Browsing channels while joined in a Voice Channel (VC) and streaming screen at 60 FPS on macOS.
 
-| Metric | Official Discord Client (Electron) | Serein (Native Rust + egui/wgpu) | Advantage |
+| Metric | Official Discord Client (Electron) | Wiredusk (Native Rust + egui/wgpu) | Advantage |
 |---|:---:|:---:|:---:|
 | **Memory (RAM)** | **1,178.4 MB** *(across 7 helper processes)* | **129.7 MB** *(single unified process)* | **~9× less memory (-89%)** |
 | **CPU Usage** | **22.8%** *(Renderer + Helper processes)* | **8.1%** | **~2.8× lower CPU (-64%)** |
 
-| Official Discord (Electron) | Serein (Native Rust) |
+| Official Discord (Electron) | Wiredusk (Native Rust) |
 | :---: | :---: |
 | **RAM: ~1,178.4 MB across 7 processes** | **RAM: 129.7 MB single process** |
-| <img src="docs/screenshots/perf-discord-ram.png" alt="Discord RAM Usage" width="450" /> | <img src="docs/screenshots/perf-serein-ram.png" alt="Serein RAM Usage" width="450" /> |
+| <img src="docs/screenshots/perf-discord-ram.png" alt="Discord RAM Usage" width="450" /> | <img src="docs/screenshots/perf-serein-ram.png" alt="Wiredusk RAM Usage" width="450" /> |
 | **CPU: 22.8% total** | **CPU: 8.1% total** |
-| <img src="docs/screenshots/perf-discord-cpu.png" alt="Discord CPU Usage" width="450" /> | <img src="docs/screenshots/perf-serein-cpu.png" alt="Serein CPU Usage" width="450" /> |
+| <img src="docs/screenshots/perf-discord-cpu.png" alt="Discord CPU Usage" width="450" /> | <img src="docs/screenshots/perf-serein-cpu.png" alt="Wiredusk CPU Usage" width="450" /> |
 
 ---
 
@@ -324,9 +345,9 @@ cargo run --locked
 ```
 
 Default source builds keep SQLite, image caches, extensions and game metadata in the OS-local
-`serein-development` directory, isolated from installed Serein data and safe from `cargo clean`.
+`wiredusk-development` directory, isolated from installed Wiredusk data and safe from `cargo clean`.
 Set `SEREIN_DATA_DIR` to another absolute path when development copies need separate data roots;
-packaged builds use the normal `serein` directory when the variable is absent. Login tokens remain
+packaged builds use the normal `wiredusk` directory when the variable is absent. Login tokens remain
 in the operating-system credential store under separate development and packaged-build entries.
 
 ### Workspace Commands
@@ -371,7 +392,7 @@ cargo xtask package
 | **Profile Cards & Editing** | Implemented | On-demand profile popouts with banners, bios, badges, connections; native in-app editor for display name, bio, pronouns, and custom accent color with live preview |
 | **Server & Group Actions** | Implemented | Server dropdown with friend invites and leave server; group DM actions (edit name/icon preview, mute, leave) |
 | **Context Menus & Shortcuts** | Implemented | Right-click context menus for messages, media (save/copy), server channels, and members |
-| **Typing Indicators** | Implemented | Displays incoming typing with short expiry; Serein strictly avoids emitting outgoing typing signals |
+| **Typing Indicators** | Implemented | Displays incoming typing with short expiry; Wiredusk strictly avoids emitting outgoing typing signals |
 | **Persistence & Drafts** | Implemented | Bounded SQLite cache for history, drafts, settings, and diagnostics; OS credential store for auth tokens; sanitary logout |
 | **Internationalization** | Partial | Bundled Inter font, CJK and Arabic font fallbacks included; full IME and bidirectional editing unverified |
 
@@ -379,7 +400,7 @@ cargo xtask package
 
 ## Architecture Overview
 
-Serein is engineered as a clean multi-crate Cargo workspace, isolating UI rendering from networking, persistence, and service protocols:
+Wiredusk is engineered as a clean multi-crate Cargo workspace, isolating UI rendering from networking, persistence, and service protocols:
 
 ```
 serein/
@@ -410,7 +431,7 @@ serein/
 - **Token Protection:** Tokens use the native OS credential store by default (macOS Keychain, Windows Credential Manager, Linux Secret Service). An explicit Storage setting allows private, bounded plaintext files when OS saving fails; disabling it deletes those secret files. Active tokens remain redacted in memory.
 - **Local Cache Bounds:** SQLite databases store recent channel history, drafts, settings, diagnostics, and image preview metadata within bounded byte and count limits. The local SQLite store is **not** encrypted by the application.
 - **Sanitary Logout:** Executing an explicit logout destroys active network sessions, purges active secrets from memory, deletes the token from the OS credential store, and erases that account's local cache and drafts.
-- **Zero Telemetry:** Serein contains no analytics, telemetry, background crash collectors, or tracking beacons.
+- **Zero Telemetry:** Wiredusk contains no analytics, telemetry, background crash collectors, or tracking beacons.
 - **Platform Integrity:** No CAPTCHA/MFA bypasses, bot substitutions, token scrapers, or third-party relays. Every Discord connection presents one consistent browser identity matching the platform webview (unofficial; see [authentication](docs/authentication.md)); it is not randomized or rotated to evade detection.
 
 For full details, review the [Storage Policy](docs/storage-policy.md) and [Threat Model](docs/threat-model.md).
@@ -428,7 +449,7 @@ For full details, review the [Storage Policy](docs/storage-policy.md) and [Threa
 - [Voice Architecture & Procedure](docs/voice.md)
 - [Design Tokens & UI Styling](docs/design.md)
 - [Extensions & Plugin Architecture](docs/extensions.md)
-- [Extension SDK Creator Wiki](https://github.com/ViceVerse-cz/Serein/wiki)
+- [Extension SDK Creator Wiki](https://github.com/FMDigitech/Wiredusk/wiki)
 - [SDK Examples and Offline Authoring Guide](examples/extensions/README.md)
 - [Theme API Specification](docs/theme-api.md)
 - [Threat Model & Security](docs/threat-model.md)
@@ -438,7 +459,7 @@ For full details, review the [Storage Policy](docs/storage-policy.md) and [Threa
 
 ## License
 
-Original Serein code is dual-licensed under either:
+Original Wiredusk code and Wiredusk's changes are dual-licensed under either:
 - **MIT License** ([LICENSE-MIT](LICENSE-MIT))
 - **Apache License, Version 2.0** ([LICENSE-APACHE](LICENSE-APACHE))
 

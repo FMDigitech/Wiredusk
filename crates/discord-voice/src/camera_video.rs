@@ -73,8 +73,8 @@ impl Sender {
 		enabled: bool,
 		rate: model::voice_settings::CameraFrameRate,
 	) -> Value {
-		use crate::camera::{BIT_RATE, HEIGHT, WIDTH};
-		json!({"op":12,"d":{"audio_ssrc":audio,"video_ssrc":if enabled {self.ssrc} else {0},"rtx_ssrc":if enabled {self.rtx} else {0},"streams":if enabled {vec![json!({"type":"video","rid":"100","ssrc":self.ssrc,"rtx_ssrc":self.rtx,"active":true,"quality":100,"max_bitrate":BIT_RATE,"max_framerate":rate.fps(),"max_resolution":{"type":"fixed","width":WIDTH,"height":HEIGHT}})]}else{vec![]}}})
+		use crate::camera::{HEIGHT, WIDTH, bit_rate};
+		json!({"op":12,"d":{"audio_ssrc":audio,"video_ssrc":if enabled {self.ssrc} else {0},"rtx_ssrc":if enabled {self.rtx} else {0},"streams":if enabled {vec![json!({"type":"video","rid":"100","ssrc":self.ssrc,"rtx_ssrc":self.rtx,"active":true,"quality":100,"max_bitrate":bit_rate(rate),"max_framerate":rate.fps(),"max_resolution":{"type":"fixed","width":WIDTH,"height":HEIGHT}})]}else{vec![]}}})
 	}
 	/// Drops queued packets. A partly sent picture breaks the prediction chain.
 	pub fn clear(&mut self) {
@@ -205,6 +205,7 @@ mod tests {
 		for rate in [
 			model::voice_settings::CameraFrameRate::Fps15,
 			model::voice_settings::CameraFrameRate::Fps30,
+			model::voice_settings::CameraFrameRate::Fps60,
 		] {
 			assert_eq!(
 				sender.announcement(1, true, rate)["d"]["streams"][0]["max_framerate"].as_u64(),

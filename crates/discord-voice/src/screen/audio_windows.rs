@@ -346,7 +346,7 @@ mod native {
 	/// Opt-in diagnostics line saying which capture strategy a share ended up with.
 	fn note_mode(mode: &str) {
 		if std::env::var_os("SEREIN_VOICE_DIAGNOSTICS").is_some_and(|value| value == "1") {
-			eprintln!("[Serein voice Screen] audio_mode={mode}");
+			eprintln!("[Wiredusk voice Screen] audio_mode={mode}");
 		}
 	}
 
@@ -773,7 +773,7 @@ mod native {
 					let peak = f32::from_bits(lane.peak.swap(0, Ordering::Relaxed));
 					let packets = lane.packets.swap(0, Ordering::Relaxed);
 					eprintln!(
-						"[Serein voice Screen] lane pid={} exe={} peak={peak:.4} packets={packets}",
+						"[Wiredusk voice Screen] lane pid={} exe={} peak={peak:.4} packets={packets}",
 						lane.pid, lane.name
 					);
 				}
@@ -1024,7 +1024,7 @@ mod native {
 									.is_some_and(|value| value == "1")
 							{
 								eprintln!(
-									"[Serein voice Screen] lane_limit={MAX_LANES} not_captured pid={pid} exe={}",
+									"[Wiredusk voice Screen] lane_limit={MAX_LANES} not_captured pid={pid} exe={}",
 									image_name(pid)
 								);
 							}
@@ -1072,7 +1072,7 @@ mod native {
 							.is_some_and(|value| value == "1")
 					{
 						eprintln!(
-							"[Serein voice Screen] app_capture pid={pid} exe={} playing={active}",
+							"[Wiredusk voice Screen] app_capture pid={pid} exe={} playing={active}",
 							name
 						);
 					}

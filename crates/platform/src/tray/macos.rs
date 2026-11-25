@@ -10,7 +10,7 @@ use std::{cell::RefCell, sync::Arc};
 
 /// Serein's own mark, rasterized from `assets/brand/serein-mark.svg` as a menu bar template:
 /// only its alpha matters, so macOS tints it for light, dark and highlighted menu bars.
-const MARK: &[u8] = include_bytes!("../../../../assets/brand/serein-tray.png");
+const MARK: &[u8] = include_bytes!("../../../../assets/brand/wiredusk-tray.png");
 /// Menu bar images are measured in points; the render is larger so Retina scales stay sharp.
 const MARK_POINTS: f64 = 15.0;
 
@@ -24,7 +24,7 @@ define_class!(
 	// SAFETY: NSObject has no subclassing requirements. All state and callbacks stay on
 	// the main thread, and the target lives until every menu item is disconnected.
 	#[unsafe(super = NSObject)]
-	#[name = "SereinTrayTarget"]
+	#[name = "WireduskTrayTarget"]
 	#[thread_kind = MainThreadOnly]
 	#[ivars = State]
 	struct Target;
@@ -114,9 +114,9 @@ impl Tray {
 			image.setSize(NSSize::new(MARK_POINTS, MARK_POINTS));
 			button.setImage(Some(&image));
 		} else {
-			button.setTitle(ns_string!("Serein"));
+			button.setTitle(ns_string!("Wiredusk"));
 		}
-		button.setToolTip(Some(ns_string!("Serein")));
+		button.setToolTip(Some(ns_string!("Wiredusk")));
 		tray.fill(mtm);
 		tray.item.setMenu(Some(&tray.menu));
 		Ok(tray)

@@ -7,6 +7,7 @@ pub enum CameraFrameRate {
 	Fps15,
 	#[default]
 	Fps30,
+	Fps60,
 }
 
 impl CameraFrameRate {
@@ -15,6 +16,7 @@ impl CameraFrameRate {
 		match self {
 			Self::Fps15 => 15,
 			Self::Fps30 => 30,
+			Self::Fps60 => 60,
 		}
 	}
 }

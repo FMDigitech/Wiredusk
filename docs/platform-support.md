@@ -36,7 +36,7 @@ Native restart/resize behavior on Niri and other Linux desktops remains unverifi
 
 ## Build and runtime support
 
-Target platforms are Windows, macOS and Linux. **macOS arm64, Windows x64 and Linux x64 have local build evidence.** The release workflow also targets Windows arm64 and Ubuntu 26.04 ARM64 on native GitHub Actions runners; build and runtime validation remain pending. macOS has native visual checks; Windows has offline tests and a process/window startup smoke check only. Minimum OS versions, other architectures, real screen-reader support and native login-method support are not certified.
+Target platforms are Windows, macOS and Linux. **macOS arm64, macOS x86_64, Windows x64 and Linux x64 have local build evidence.** macOS x86_64 was built, packaged and its offline tests run locally on a Hackintosh with an AMD Radeon RX 6900 XT; no CI run has built it yet. By default the release workflow builds only macOS: x86_64 on the `macos-15-intel` runner, which GitHub supports only until 2027, and arm64. Windows and Linux packages are built only when a manual run selects `platforms: all`. That run also targets Windows arm64 and Ubuntu 26.04 ARM64 on native GitHub Actions runners; build and runtime validation remain pending. macOS has native visual checks; Windows has offline tests and a process/window startup smoke check only. Minimum OS versions, other architectures, real screen-reader support and native login-method support are not certified.
 
 Windows defaults to DirectX 12 to avoid reported startup access violations in Intel's
 Vulkan driver (`igvk64.dll`). The existing `WGPU_BACKEND` environment override remains
@@ -369,7 +369,7 @@ a portable installation, or re-enable it after moving the executable.
 Minimized launches stay in the taskbar even when the saved tray preference is enabled;
 the tray can attach safely after a minimized launch. Tray failures leave the window
 recoverable. Without a tray icon the Close button still exits, and the tray Quit action retains unsaved
-work checks. macOS registers a per-user `~/Library/LaunchAgents/cz.viceverse.serein.startup.plist`
+work checks. macOS registers a per-user `~/Library/LaunchAgents/com.fmdigitech.wiredusk.startup.plist`
 for the next graphical login, with the same launch flags. Turning it off removes only
 that file. It does not launch a second client when enabled or restart after Quit.
 Re-enable startup after moving the executable; disable it before uninstalling. macOS

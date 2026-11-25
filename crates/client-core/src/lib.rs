@@ -45,6 +45,7 @@ pub mod server_integrations;
 pub mod server_roles;
 pub mod server_settings;
 pub mod slowmode;
+pub mod soundboard;
 pub mod thread_previews;
 mod thread_starter;
 mod threads;
@@ -278,6 +279,7 @@ pub enum Command {
 		changes: Option<model::ProfileEdit>,
 	},
 	Voice(voice::Command),
+	Soundboard(soundboard::Command),
 	Members {
 		thread: bool,
 		guild: Option<Id>,
@@ -618,6 +620,7 @@ pub enum Event {
 		result: Result<Box<UserProfile>, auth::Failure>,
 	},
 	Voice(voice::Event),
+	Soundboard(soundboard::Event),
 	ChannelCreated(Channel),
 	ChannelRestored(Channel),
 	ChannelChanged(ChannelPatch),
@@ -842,6 +845,7 @@ pub struct State {
 	pub invite_join: invites::Join,
 	pub guild_creation: guild_creation::Creation,
 	pub voice: voice::State,
+	pub soundboard: soundboard::Soundboard,
 	pub generation: u64,
 	pub auth: auth::AuthState,
 	pub user: Option<User>,
@@ -1081,6 +1085,7 @@ impl Default for State {
 			invite_join: Default::default(),
 			guild_creation: Default::default(),
 			voice: voice::State::default(),
+			soundboard: soundboard::Soundboard::default(),
 			generation: 1,
 			auth: auth::AuthState::Unauthenticated,
 			user: None,
@@ -2580,6 +2585,10 @@ impl State {
 			self.apply_stream_preview(guild, channel, user, request, Err(auth::Failure::Capacity));
 			return;
 		}
+		if let Command::Soundboard(command) = command {
+			self.soundboard_rejected(command);
+			return;
+		}
 
 		if let Command::Voice(control) = command {
 			match control {
@@ -3479,6 +3488,10 @@ impl State {
 				self.apply_voice(event);
 				Ok(())
 			}
+			Event::Soundboard(event) => {
+				self.apply_soundboard(event);
+				Ok(())
+			}
 			Event::RecipientAdded { channel, user } => {
 				self.observe_group_recipient(channel, user.id);
 				if !self.apply_dm_recipient_added(channel, user) {
@@ -3677,6 +3690,7 @@ impl State {
 				self.voice.dm_participants.clear();
 				self.voice.dm_ringing.clear();
 				self.voice.ring_error = None;
+				self.soundboard.reset();
 				self.members = None;
 				self.member_search = Default::default();
 				self.clear_profile();
@@ -4700,6 +4714,7 @@ impl Event {
 					.as_ref()
 					.map_or(0, |s| (s.order.capacity() + s.hidden.capacity()) * 4),
 				Self::Voice(event) => event.bytes(),
+				Self::Soundboard(event) => event.bytes(),
 				Self::Permissions(event) => event.bytes(),
 				Self::GuildEmojis { emojis, .. } => custom_emoji_bytes(emojis),
 				Self::GuildStickers { stickers, .. } => sticker_bytes(stickers),

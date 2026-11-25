@@ -27,6 +27,15 @@ mod windows;
 pub const WIDTH: usize = 1280;
 pub const HEIGHT: usize = 720;
 pub const BIT_RATE: u32 = 2_500_000;
+/// 60 fps spends the extra pictures on motion without starving each one of detail.
+const BIT_RATE_60: u32 = 4_000_000;
+/// Encoder target and announced ceiling for a camera frame rate.
+pub const fn bit_rate(rate: CameraFrameRate) -> u32 {
+	match rate {
+		CameraFrameRate::Fps60 => BIT_RATE_60,
+		CameraFrameRate::Fps15 | CameraFrameRate::Fps30 => BIT_RATE,
+	}
+}
 pub const MAX_ENCODED_BYTES: usize = 256 * 1024;
 /// Empty hardware outputs for this long fall back to openh264, so a hardware encoder that
 /// accepts pictures but never returns them cannot leave the call without video.
@@ -279,7 +288,7 @@ impl CameraEncoder {
 			width: WIDTH as u32,
 			height: HEIGHT as u32,
 			fps: rate.fps(),
-			bit_rate: BIT_RATE,
+			bit_rate: bit_rate(rate),
 			max_bytes: MAX_ENCODED_BYTES,
 			profile: crate::video_encode::Profile::Baseline,
 		};
@@ -401,7 +410,7 @@ fn encoder(rate: CameraFrameRate) -> Result<Encoder, &'static str> {
 	Encoder::with_api_config(
 		OpenH264API::from_source(),
 		EncoderConfig::new()
-			.bitrate(BitRate::from_bps(BIT_RATE))
+			.bitrate(BitRate::from_bps(bit_rate(rate)))
 			.max_frame_rate(FrameRate::from_hz(rate.fps() as f32))
 			.intra_frame_period(IntraFramePeriod::from_num_frames(keyframe_interval(
 				rate.fps(),
@@ -522,7 +531,7 @@ mod macos {
 		time::{Duration, Instant},
 	};
 
-	const DENIED: &str = "Camera access denied. Allow Serein (or your terminal) in System Settings > Privacy & Security > Camera, then try again.";
+	const DENIED: &str = "Camera access denied. Allow Wiredusk (or your terminal) in System Settings > Privacy & Security > Camera, then try again.";
 
 	pub(super) fn devices() -> Result<DeviceList, &'static str> {
 		// SAFETY: Framework-owned device types and discovery only; no stream or permission request.

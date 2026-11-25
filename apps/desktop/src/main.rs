@@ -58,6 +58,7 @@ mod server_settings_demo;
 mod sign_in;
 #[cfg(feature = "demo")]
 mod slash_demo;
+mod soundboard;
 mod spotify;
 mod startup;
 mod sticker_upload;
@@ -627,7 +628,7 @@ fn main() -> eframe::Result {
 		..Default::default()
 	};
 	let result = eframe::run_native(
-		"Serein",
+		"Wiredusk",
 		options,
 		Box::new(move |cc| {
 			let mut desktop = Desktop::new(
@@ -660,7 +661,7 @@ fn main() -> eframe::Result {
 	// Quitting mid-share drops media workers that are still closing their encoders, and
 	// NVIDIA's exit handlers crash or deadlock if the process exits during that teardown.
 	if !discord_voice::wait_for_media_threads(std::time::Duration::from_secs(5)) {
-		eprintln!("Screen or camera capture was still closing when Serein exited.");
+		eprintln!("Screen or camera capture was still closing when Wiredusk exited.");
 	}
 	result
 }
@@ -1042,7 +1043,7 @@ impl Drop for FrameMetrics {
 			let _ = writeln!(
 				std::io::stderr(),
 				// Preserve the legacy diagnostic label; elapsed callback time is wall time.
-				"[Serein frames] callbacks={} without_input={} cpu_us_buckets(1000,2000,4000,8000,16000,32000,64000,above)={:?} reflows(total,consecutive)={:?}",
+				"[Wiredusk frames] callbacks={} without_input={} cpu_us_buckets(1000,2000,4000,8000,16000,32000,64000,above)={:?} reflows(total,consecutive)={:?}",
 				self.frames,
 				self.inputless,
 				self.buckets,
@@ -1130,6 +1131,7 @@ struct Desktop {
 	avatar_clear_account: Option<model::Id>,
 	avatar_cleanup: Option<std::sync::mpsc::Receiver<Result<(), &'static str>>>,
 	voice: voice::Voice,
+	soundboard: soundboard::Soundboard,
 	runtime: tokio::runtime::Runtime,
 	store: Option<credentials::Store>,
 	cache: Option<cache::Cache>,
@@ -2018,6 +2020,8 @@ impl Desktop {
 		if demo {
 			// Fixtures never show first-run setup unless a capture asks for it.
 			messaging.setup_pending = false;
+			// Fixtures never show the what's-new notes unless a capture asks for them.
+			messaging.patch_notes_pending = std::env::args().any(|arg| arg == "--demo-patch-notes");
 			messaging.reading_preferences.compact_messages =
 				std::env::args().any(|arg| arg == "--demo-compact");
 			if let Some(step) = std::env::args().find_map(|arg| {
@@ -2060,7 +2064,7 @@ impl Desktop {
 			let (found, wake) = (gsync.clone(), cc.egui_ctx.clone());
 			platform::gsync::detect(move |enabled| {
 				if enabled {
-					eprintln!("[Serein] G-SYNC display detected");
+					eprintln!("[Wiredusk] G-SYNC display detected");
 					found.store(true, std::sync::atomic::Ordering::Relaxed);
 					wake.request_repaint();
 				}
@@ -2707,6 +2711,7 @@ impl Desktop {
 			avatar_start_failed: false,
 			avatar_clear_account: None,
 			voice: voice::Voice::default(),
+			soundboard: soundboard::Soundboard::default(),
 			runtime,
 			store,
 			cache,
@@ -2921,7 +2926,7 @@ impl Desktop {
 	fn diagnostics_report(&self, ctx: &egui::Context) -> String {
 		use std::fmt::Write;
 		let mut report = String::with_capacity(24 * 1024);
-		report.push_str("# Serein diagnostics\n\n");
+		report.push_str("# Wiredusk diagnostics\n\n");
 		report.push_str(&self.messaging.diagnostic_info(ctx));
 		report.push('\n');
 		let log_file = diagnostics::path()
@@ -3354,13 +3359,13 @@ impl Desktop {
 				}
 				Command::Website => {
 					ctx.open_url(egui::OpenUrl::new_tab(
-						"https://github.com/ViceVerse-cz/Serein",
+						"https://github.com/FMDigitech/Wiredusk",
 					));
 					None
 				}
 				Command::ReportIssue => {
 					ctx.open_url(egui::OpenUrl::new_tab(
-						"https://github.com/ViceVerse-cz/Serein/issues/new/choose",
+						"https://github.com/FMDigitech/Wiredusk/issues/new/choose",
 					));
 					None
 				}
@@ -4332,6 +4337,7 @@ impl Desktop {
 				}
 				// The offline fixture has nothing to preload.
 				Command::Voice(_)
+				| Command::Soundboard(_)
 				| Command::CancelProfile
 				| Command::CancelSearch
 				| Command::Prefetch(_) => return,
@@ -5086,14 +5092,14 @@ impl Desktop {
 						if self.messaging.custom_font.busy && self.font_picker.is_none() {
 							self.messaging.custom_font.busy = false;
 							self.messaging.custom_font.status =
-								"Local storage worker stopped. Restart Serein to save fonts.";
+								"Local storage worker stopped. Restart Wiredusk to save fonts.";
 						}
 						if self.messaging.channel_preferences_reload
 							|| self.messaging.channel_preferences_load_pending
 						{
 							self.messaging.channel_preferences_reload = false;
 							self.messaging.channel_preferences_load_pending = false;
-							self.messaging.channel_preferences_status = "Local storage worker stopped; restart Serein to restore channel preferences.";
+							self.messaging.channel_preferences_status = "Local storage worker stopped; restart Wiredusk to restore channel preferences.";
 						}
 						presence_cache_stopped = self.presence_load_pending;
 						break;
@@ -5400,7 +5406,7 @@ impl Desktop {
 							"Login saved in the OS credential store"
 						}
 						platform::Saved::Plaintext => {
-							"No OS keyring found. The login is saved in a private file in Serein's data folder."
+							"No OS keyring found. The login is saved in a private file in Wiredusk's data folder."
 						}
 					}
 				}
@@ -5511,6 +5517,8 @@ impl Desktop {
 				_ => {}
 			}
 			let takeover_notice = voice::takeover_notice(&self.state, &event.event);
+			self.soundboard
+				.observe(&self.state, event.generation, &event.event, ctx);
 			let voice_failure = self.voice.observe(&self.state, &mut event.event);
 			let ready = event.event.ready_navigation().is_some();
 			let resumed = matches!(event.event, Event::Resumed);
@@ -5780,7 +5788,7 @@ impl Desktop {
 					// One extra fixed-label terminal line per enabled scope; closed stderr is OK.
 					let _ = writeln!(
 						std::io::stderr(),
-						"[Serein {scope}] Session stopped: {}",
+						"[Wiredusk {scope}] Session stopped: {}",
 						failure.label()
 					);
 				}
@@ -5791,6 +5799,7 @@ impl Desktop {
 			self.pending_save = None;
 			self.pending_account_save = None;
 			self.voice.stop();
+			self.soundboard.stop();
 			self.messaging.camera_test_requested = false;
 			self.messaging.camera_test_texture = None;
 			// The transport is gone whatever the failure: a stop that does not end the session
@@ -6575,7 +6584,9 @@ impl eframe::App for Desktop {
 			self.poll_voice(ctx);
 		} else {
 			self.voice.stop();
+			self.soundboard.stop();
 		}
+		self.soundboard.poll(&self.state);
 		self.sync_tray(ctx);
 		if self.state.voice.active.is_some() {
 			// Speaking, notices, remote video, devices, hotkeys and deadlines each wake the UI

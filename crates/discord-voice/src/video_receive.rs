@@ -1250,6 +1250,17 @@ impl Worker {
 				counters.errors.fetch_add(1, Ordering::Relaxed);
 				return;
 			};
+			crate::video_path::set_receiving(
+				user,
+				crate::video_path::VideoPath::new(
+					match frame.codec {
+						Codec::H264 => crate::video_path::Codec::H264,
+						Codec::H265 => crate::video_path::Codec::H265,
+						Codec::Av1 => crate::video_path::Codec::Av1,
+					},
+					!matches!(backend, Backend::Software(_)),
+				),
+			);
 			participant.decoder = Some(Decoder { backend, timing });
 			participant.codec = Some(frame.codec);
 		}

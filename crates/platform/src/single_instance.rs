@@ -11,12 +11,12 @@ use std::sync::{
 	any(target_os = "windows", target_os = "linux"),
 	not(feature = "development-data")
 ))]
-const NAME: &str = "cz.viceverse.serein";
+const NAME: &str = "com.fmdigitech.wiredusk";
 #[cfg(all(
 	any(target_os = "windows", target_os = "linux"),
 	feature = "development-data"
 ))]
-const NAME: &str = "cz.viceverse.serein.development";
+const NAME: &str = "com.fmdigitech.wiredusk.development";
 
 pub enum Launch {
 	Primary(Instance),
@@ -303,7 +303,7 @@ mod macos {
 		// SAFETY: NSObject has no subclassing requirements. The handler stays on the main
 		// thread and is retained until it is unregistered on drop.
 		#[unsafe(super = NSObject)]
-		#[name = "SereinReopenHandler"]
+		#[name = "WireduskReopenHandler"]
 		#[thread_kind = MainThreadOnly]
 		#[ivars = State]
 		struct Handler;

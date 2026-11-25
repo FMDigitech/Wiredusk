@@ -177,9 +177,13 @@ fn samples(sound: Sound, rate: u32, current: &impl Fn() -> bool) -> Result<Vec<[
 	if !current() || pcm.is_empty() {
 		return Err(());
 	}
+	Ok(resample(&pcm, source_rate, rate))
+}
+/// Interleaved stereo `pcm` at `source_rate`, converted to `rate` frames.
+fn resample(pcm: &[f32], source_rate: u32, rate: u32) -> Vec<[f32; 2]> {
 	let frames = pcm.len() / 2;
 	// ponytail: linear rate conversion; use a band-limited resampler if quality measurements require it.
-	Ok((0..(frames * rate as usize).div_ceil(source_rate as usize))
+	(0..(frames * rate as usize).div_ceil(source_rate as usize))
 		.map(|frame| {
 			let position = frame as f64 * f64::from(source_rate) / f64::from(rate);
 			let index = (position as usize).min(frames - 1);
@@ -190,10 +194,74 @@ fn samples(sound: Sound, rate: u32, current: &impl Fn() -> bool) -> Result<Vec<[
 				a + (b - a) * (position - index as f64) as f32
 			})
 		})
-		.collect())
+		.collect()
+}
+/// A downloaded soundboard clip (mono or stereo, any rate the decoder accepts) as stereo
+/// frames at the device `rate`. At most `max_seconds` of audio are kept, and `current` cancels.
+pub fn clip_samples(
+	bytes: &[u8],
+	rate: u32,
+	current: &impl Fn() -> bool,
+	max_seconds: usize,
+) -> Result<Vec<[f32; 2]>, ()> {
+	if bytes.is_empty() || !(8000..=192000).contains(&rate) {
+		return Err(());
+	}
+	let mut pcm = Vec::new();
+	let mut source_rate = 0;
+	crate::audio::decode_stream(
+		Box::new(Cursor::new(bytes.to_vec())),
+		current,
+		&mut |chunk, channels, rate, _| {
+			if (source_rate != 0 && source_rate != rate)
+				|| !(1..=2).contains(&channels)
+				|| pcm.len() + chunk.len() * (3 - channels) > rate as usize * 2 * max_seconds
+			{
+				return Err("Invalid soundboard clip");
+			}
+			source_rate = rate;
+			let clean = |sample: &f32| {
+				if sample.is_finite() {
+					sample.clamp(-1.0, 1.0)
+				} else {
+					0.0
+				}
+			};
+			if channels == 1 {
+				pcm.extend(chunk.iter().flat_map(|sample| [clean(sample); 2]));
+			} else {
+				pcm.extend(chunk.iter().map(clean));
+			}
+			Ok(())
+		},
+	)
+	.map_err(|_| ())?;
+	if !current() || pcm.is_empty() {
+		return Err(());
+	}
+	Ok(resample(&pcm, source_rate, rate))
 }
 fn open(
 	sound: Sound,
+	volume: u8,
+	generation: Arc<AtomicU64>,
+	request: u64,
+	status: Arc<AtomicU8>,
+	finished: Arc<AtomicBool>,
+) -> Result<(cpal::Stream, Duration), ()> {
+	let current = generation.clone();
+	open_with(
+		move |rate| samples(sound, rate, &|| current.load(Ordering::Acquire) == request),
+		volume,
+		generation,
+		request,
+		status,
+		finished,
+	)
+}
+/// Opens the default output and plays the frames `source` produces at its sample rate.
+pub fn open_with(
+	source: impl FnOnce(u32) -> Result<Vec<[f32; 2]>, ()>,
 	volume: u8,
 	generation: Arc<AtomicU64>,
 	request: u64,
@@ -207,9 +275,7 @@ fn open(
 	)
 	.map_err(|_| ())?;
 	let config = supported.config();
-	let samples = samples(sound, config.sample_rate, &|| {
-		generation.load(Ordering::Acquire) == request
-	})?;
+	let samples = source(config.sample_rate)?;
 	let duration = Duration::from_secs_f64(samples.len() as f64 / f64::from(config.sample_rate));
 	let stream = match supported.sample_format() {
 		cpal::SampleFormat::F32 => output::<f32>(

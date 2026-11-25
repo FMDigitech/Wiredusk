@@ -7,7 +7,7 @@ use client_core::{
 };
 use discord_protocol::{
 	CallDto, ChannelInfoDto, GuildDto, UserDto, VoiceChannelStartTimeDto, VoiceMemberDto,
-	VoiceServerDto, VoiceStateDto, decode, stream,
+	VoiceServerDto, VoiceStateDto, decode, soundboard, stream,
 };
 use model::{Id, Member, User};
 use serde_json::json;
@@ -466,6 +466,87 @@ impl Calls {
 					.into(),
 			)
 		})
+	}
+	/// Documented opcode 31 (Request Soundboard Sounds) for the joined guild call. The reply
+	/// arrives as `SOUNDBOARD_SOUNDS`; nothing is requested for a private call.
+	pub(super) fn soundboard_packet(&self, channel: Id) -> Option<Frame> {
+		let guild = self.active_guild?;
+		(self.active.is_some_and(|(active, _)| active == channel)
+			&& self.allowed.get(&channel) == Some(&Some(guild)))
+		.then(|| {
+			Frame::Text(
+				json!({"op":31,"d":{"guild_ids":[guild]}})
+					.to_string()
+					.into(),
+			)
+		})
+	}
+	/// Soundboard dispatches of the joined guild call only. Soundboard data is optional and
+	/// its user-session shape is unverified, so a malformed payload is dropped, never fatal.
+	fn soundboard_dispatch(
+		&self,
+		kind: &str,
+		data: &[u8],
+		emit: &impl Fn(Event) -> Result<(), Failure>,
+	) -> Result<(), Failure> {
+		use client_core::soundboard::{Effect, Event as Sound};
+		let Some((channel, _)) = self.active else {
+			return Ok(());
+		};
+		let Some(guild) = self.active_guild else {
+			return Ok(());
+		};
+		let event = match kind {
+			"SOUNDBOARD_SOUNDS" | "GUILD_SOUNDBOARD_SOUNDS_UPDATE" => {
+				let Ok(update) = decode::<soundboard::GuildSounds>(data) else {
+					return Ok(());
+				};
+				(update.guild_id == guild).then(|| Sound::Sounds {
+					guild,
+					sounds: update.soundboard_sounds.into_sounds(Some(guild)),
+				})
+			}
+			"GUILD_SOUNDBOARD_SOUND_CREATE" | "GUILD_SOUNDBOARD_SOUND_UPDATE" => {
+				let Ok(sound) = decode::<soundboard::SoundDto>(data) else {
+					return Ok(());
+				};
+				sound
+					.into_sound(Some(guild))
+					.filter(|sound| sound.guild == Some(guild))
+					.map(Sound::Changed)
+			}
+			"GUILD_SOUNDBOARD_SOUND_DELETE" => {
+				let Ok(deleted) = decode::<soundboard::SoundDeleted>(data) else {
+					return Ok(());
+				};
+				(deleted.guild_id == guild).then_some(Sound::Deleted {
+					guild,
+					sound: deleted.sound_id.0,
+				})
+			}
+			"VOICE_CHANNEL_EFFECT_SEND" => {
+				let Ok(effect) = decode::<soundboard::VoiceChannelEffect>(data) else {
+					return Ok(());
+				};
+				effect
+					.sound_id
+					.filter(|_| effect.channel_id == channel && effect.guild_id == Some(guild))
+					.map(|sound| {
+						Sound::Effect(Effect {
+							channel,
+							guild: Some(guild),
+							user: effect.user_id,
+							sound: sound.0,
+							volume: effect.sound_volume.map_or(1.0, |v| v.clamp(0.0, 1.0)) as f32,
+						})
+					})
+			}
+			_ => None,
+		};
+		if let Some(event) = event {
+			emit(Event::Soundboard(event))?;
+		}
+		Ok(())
 	}
 	fn channel_started(
 		&self,
@@ -1106,6 +1187,12 @@ impl Calls {
 				owner,
 				emit,
 			)?,
+			"SOUNDBOARD_SOUNDS"
+			| "GUILD_SOUNDBOARD_SOUNDS_UPDATE"
+			| "GUILD_SOUNDBOARD_SOUND_CREATE"
+			| "GUILD_SOUNDBOARD_SOUND_UPDATE"
+			| "GUILD_SOUNDBOARD_SOUND_DELETE"
+			| "VOICE_CHANNEL_EFFECT_SEND" => self.soundboard_dispatch(kind, data, emit)?,
 			"CHANNEL_INFO" => {
 				let info: ChannelInfoDto = decode(data).map_err(|_| Failure::Protocol)?;
 				if info.channels.len() > client_core::MAX_NAV {
@@ -1187,7 +1274,7 @@ fn deletion_reason(raw: Option<&str>) -> Option<&'static str> {
 		return Some("Discord ended the stream");
 	}
 	if std::env::var_os("SEREIN_VOICE_DIAGNOSTICS").is_some_and(|v| v == "1") {
-		eprintln!("[Serein voice Stream] discord_delete_reason={raw}");
+		eprintln!("[Wiredusk voice Stream] discord_delete_reason={raw}");
 	}
 	Some(match raw {
 		"user_requested" => return None,
@@ -2491,6 +2578,105 @@ mod tests {
 				}))
 			));
 		}
+	}
+
+	#[test]
+	fn soundboard_is_requested_on_join_and_only_the_joined_call_is_reconciled() {
+		use client_core::soundboard::Event as Sound;
+		let mut calls = Calls::default();
+		calls.allowed.insert(Id(20), Some(Id(10)));
+		calls.allowed.insert(Id(30), None);
+		let events = Mutex::new(Vec::new());
+		let emit = |event| {
+			events.lock().unwrap().push(event);
+			Ok(())
+		};
+		assert!(calls.soundboard_packet(Id(20)).is_none());
+		let sounds = br#"{"guild_id":"10","soundboard_sounds":[{"sound_id":"7","name":"quack","volume":1.0,"guild_id":"10","available":true}]}"#;
+		calls
+			.dispatch("SOUNDBOARD_SOUNDS", sounds, Some(Id(1)), &emit)
+			.unwrap();
+		assert!(
+			events.lock().unwrap().is_empty(),
+			"nothing is kept before a join"
+		);
+		calls
+			.packet(Command::Join {
+				channel: Id(20),
+				request: 1,
+				ring: false,
+				mute: false,
+				deaf: false,
+			})
+			.unwrap();
+		let Frame::Text(request) = calls.soundboard_packet(Id(20)).unwrap() else {
+			panic!("request");
+		};
+		assert_eq!(
+			serde_json::from_str::<serde_json::Value>(&request).unwrap(),
+			json!({"op":31,"d":{"guild_ids":["10"]}})
+		);
+		assert!(calls.soundboard_packet(Id(30)).is_none());
+		for (kind, data) in [
+			("SOUNDBOARD_SOUNDS", sounds.as_slice()),
+			("GUILD_SOUNDBOARD_SOUND_UPDATE", br#"{"sound_id":"8","name":"boom","guild_id":"10"}"#),
+			("GUILD_SOUNDBOARD_SOUND_DELETE", br#"{"sound_id":"7","guild_id":"10"}"#),
+			("VOICE_CHANNEL_EFFECT_SEND", br#"{"channel_id":"20","guild_id":"10","user_id":"4","sound_id":"7","sound_volume":3.0}"#),
+		] {
+			calls.dispatch(kind, data, Some(Id(1)), &emit).unwrap();
+		}
+		// Another server, another channel, an emoji-only effect and junk never reach state.
+		for (kind, data) in [
+			(
+				"SOUNDBOARD_SOUNDS",
+				br#"{"guild_id":"11","soundboard_sounds":[]}"#.as_slice(),
+			),
+			(
+				"GUILD_SOUNDBOARD_SOUND_CREATE",
+				br#"{"sound_id":"8","name":"boom","guild_id":"11"}"#,
+			),
+			(
+				"GUILD_SOUNDBOARD_SOUND_DELETE",
+				br#"{"sound_id":"7","guild_id":"11"}"#,
+			),
+			(
+				"VOICE_CHANNEL_EFFECT_SEND",
+				br#"{"channel_id":"21","guild_id":"10","user_id":"4","sound_id":"7"}"#,
+			),
+			(
+				"VOICE_CHANNEL_EFFECT_SEND",
+				br#"{"channel_id":"20","guild_id":"10","user_id":"4","emoji":{"name":"x"}}"#,
+			),
+			(
+				"SOUNDBOARD_SOUNDS",
+				br#"{"guild_id":"10","soundboard_sounds":"nope"}"#,
+			),
+			("VOICE_CHANNEL_EFFECT_SEND", b"[]"),
+		] {
+			calls.dispatch(kind, data, Some(Id(1)), &emit).unwrap();
+		}
+		let events = events.into_inner().unwrap();
+		assert_eq!(events.len(), 4);
+		assert!(
+			matches!(&events[0], Event::Soundboard(Sound::Sounds { guild: Id(10), sounds }) if sounds.len() == 1)
+		);
+		assert!(
+			matches!(&events[1], Event::Soundboard(Sound::Changed(sound)) if sound.id == Id(8))
+		);
+		assert!(matches!(
+			&events[2],
+			Event::Soundboard(Sound::Deleted {
+				guild: Id(10),
+				sound: Id(7)
+			})
+		));
+		let Event::Soundboard(Sound::Effect(effect)) = &events[3] else {
+			panic!("effect");
+		};
+		assert_eq!(
+			(effect.channel, effect.user, effect.sound, effect.volume),
+			(Id(20), Id(4), Id(7), 1.0)
+		);
 	}
 
 	#[test]

@@ -104,6 +104,7 @@ mod join_server;
 mod keybinds;
 mod name_styles;
 mod onboarding;
+pub mod patch_notes;
 mod polls;
 mod profile_edit;
 mod reactions;
@@ -390,6 +391,11 @@ pub struct MessagingUi {
 	pub time_format: model::TimeFormat,
 	/// First-run setup still to show; the desktop restores and persists it.
 	pub setup_pending: bool,
+	/// The what's-new notes are still to show; the desktop restores and persists it.
+	pub patch_notes_pending: bool,
+	/// The owner reopened the what's-new notes from Settings. Never persisted: only
+	/// `patch_notes_pending` records that the notes were seen.
+	patch_notes_reopened: bool,
 	setup_step: usize,
 	/// Latest disk use of the media and shared-artwork caches, once measured.
 	pub image_cache_usage: Option<[model::CacheUsage; 2]>,
@@ -542,6 +548,10 @@ pub struct MessagingUi {
 	/// Latest picture of the screen share this device chose to watch; desktop-owned texture.
 	pub voice_stream_view: Option<egui::load::SizedTexture>,
 	pub voice_stream_status: &'static str,
+	/// Codec and engine decoding the watched stream, such as `H.264 · hardware`; empty until known.
+	pub voice_stream_encoding: &'static str,
+	/// Codec and engine encoding this device's screen share; empty until known.
+	pub voice_share_encoding: &'static str,
 	/// Session-only stream playback level; unset is 100%. Mute preserves the level.
 	voice_stream_volume: Option<u16>,
 	voice_stream_muted: bool,
@@ -1233,7 +1243,7 @@ impl MessagingUi {
 					voice_channel: None,
 					channel: None,
 					embed: model::Embed {
-						title: Some("Serein community".into()),
+						title: Some("Wiredusk community".into()),
 						..Default::default()
 					},
 				})),
@@ -7011,6 +7021,11 @@ impl MessagingUi {
 		self.onboarding.show(&ctx, state, &mut commands);
 		if self.setup_pending {
 			self.show_setup(&ctx);
+		} else if self.patch_notes_pending || self.patch_notes_reopened {
+			if patch_notes::show(&ctx) {
+				self.patch_notes_pending = false;
+				self.patch_notes_reopened = false;
+			}
 		} else {
 			self.show_steady_refresh_prompt(&ctx);
 		}

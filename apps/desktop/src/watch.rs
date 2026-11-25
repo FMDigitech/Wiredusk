@@ -484,6 +484,9 @@ impl Watch {
 			self.texture = Default::default();
 		}
 		ui.voice_stream_status = if wanted.is_some() { self.status } else { "" };
+		ui.voice_stream_encoding = wanted
+			.and_then(|(_, _, _, streamer)| discord_voice::receiving_video_path(streamer.0))
+			.map_or("", discord_voice::VideoPath::label);
 		command
 	}
 	fn start(
