@@ -172,11 +172,11 @@ implementation pass does not establish production readiness or physical media be
 
 ## Soundboard (November 25, 2026)
 
-Joining a server voice channel asks the Gateway for that server's sounds (opcode 31); private
-calls have no soundboard. The account card's soundboard button opens Discord's default sounds
-and the server's own. A sound plays through `POST /channels/{id}/send-soundboard-sound`; the
+Joining a server voice channel asks the Gateway for that server's sounds (opcode 31). The
+soundboard button opens Discord's default sounds and, in a server call, the server's own; a
+private call offers the default sounds only and skips the server permission checks. A sound plays through `POST /channels/{id}/send-soundboard-sound`; the
 button is disabled, with the reason, while the call is connecting, the account is server-muted or
-deafened, it is self-deafened, `SPEAK` or `USE_SOUNDBOARD` is missing, or the sound's slot is
+deafened, it is self-deafened, `SPEAK` or `USE_SOUNDBOARD` is missing in a server call, or the sound's slot is
 unavailable. Sounds are never spaced locally: one can be played again, or another started, while
 earlier plays are still in flight.
 

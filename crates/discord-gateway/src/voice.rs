@@ -481,8 +481,9 @@ impl Calls {
 			)
 		})
 	}
-	/// Soundboard dispatches of the joined guild call only. Soundboard data is optional and
-	/// its user-session shape is unverified, so a malformed payload is dropped, never fatal.
+	/// Soundboard dispatches of the joined call only: sound lists of its guild, and effects
+	/// played in it, a private call's included. Soundboard data is optional and its
+	/// user-session shape is unverified, so a malformed payload is dropped, never fatal.
 	fn soundboard_dispatch(
 		&self,
 		kind: &str,
@@ -493,6 +494,27 @@ impl Calls {
 		let Some((channel, _)) = self.active else {
 			return Ok(());
 		};
+		if kind == "VOICE_CHANNEL_EFFECT_SEND" {
+			let Ok(effect) = decode::<soundboard::VoiceChannelEffect>(data) else {
+				return Ok(());
+			};
+			let event = effect
+				.sound_id
+				.filter(|_| effect.channel_id == channel && effect.guild_id == self.active_guild)
+				.map(|sound| {
+					Sound::Effect(Effect {
+						channel,
+						guild: self.active_guild,
+						user: effect.user_id,
+						sound: sound.0,
+						volume: effect.sound_volume.map_or(1.0, |v| v.clamp(0.0, 1.0)) as f32,
+					})
+				});
+			if let Some(event) = event {
+				emit(Event::Soundboard(event))?;
+			}
+			return Ok(());
+		}
 		let Some(guild) = self.active_guild else {
 			return Ok(());
 		};
@@ -523,23 +545,6 @@ impl Calls {
 					guild,
 					sound: deleted.sound_id.0,
 				})
-			}
-			"VOICE_CHANNEL_EFFECT_SEND" => {
-				let Ok(effect) = decode::<soundboard::VoiceChannelEffect>(data) else {
-					return Ok(());
-				};
-				effect
-					.sound_id
-					.filter(|_| effect.channel_id == channel && effect.guild_id == Some(guild))
-					.map(|sound| {
-						Sound::Effect(Effect {
-							channel,
-							guild: Some(guild),
-							user: effect.user_id,
-							sound: sound.0,
-							volume: effect.sound_volume.map_or(1.0, |v| v.clamp(0.0, 1.0)) as f32,
-						})
-					})
 			}
 			_ => None,
 		};
@@ -2655,27 +2660,59 @@ mod tests {
 		] {
 			calls.dispatch(kind, data, Some(Id(1)), &emit).unwrap();
 		}
-		let events = events.into_inner().unwrap();
-		assert_eq!(events.len(), 4);
+		let snapshot = events.lock().unwrap();
+		assert_eq!(snapshot.len(), 4);
 		assert!(
-			matches!(&events[0], Event::Soundboard(Sound::Sounds { guild: Id(10), sounds }) if sounds.len() == 1)
+			matches!(&snapshot[0], Event::Soundboard(Sound::Sounds { guild: Id(10), sounds }) if sounds.len() == 1)
 		);
 		assert!(
-			matches!(&events[1], Event::Soundboard(Sound::Changed(sound)) if sound.id == Id(8))
+			matches!(&snapshot[1], Event::Soundboard(Sound::Changed(sound)) if sound.id == Id(8))
 		);
 		assert!(matches!(
-			&events[2],
+			&snapshot[2],
 			Event::Soundboard(Sound::Deleted {
 				guild: Id(10),
 				sound: Id(7)
 			})
 		));
-		let Event::Soundboard(Sound::Effect(effect)) = &events[3] else {
+		let Event::Soundboard(Sound::Effect(effect)) = &snapshot[3] else {
 			panic!("effect");
 		};
 		assert_eq!(
 			(effect.channel, effect.user, effect.sound, effect.volume),
 			(Id(20), Id(4), Id(7), 1.0)
+		);
+		drop(snapshot);
+
+		// A private call plays sounds too; a guild-tagged effect for it is still foreign.
+		let mut calls = Calls::default();
+		calls.allowed.insert(Id(30), None);
+		calls
+			.packet(Command::Join {
+				channel: Id(30),
+				request: 2,
+				ring: false,
+				mute: false,
+				deaf: false,
+			})
+			.unwrap();
+		assert!(calls.soundboard_packet(Id(30)).is_none());
+		for data in [
+			br#"{"channel_id":"30","guild_id":"10","user_id":"4","sound_id":"7"}"#.as_slice(),
+			br#"{"channel_id":"30","user_id":"5","sound_id":"9"}"#,
+		] {
+			calls
+				.dispatch("VOICE_CHANNEL_EFFECT_SEND", data, Some(Id(1)), &emit)
+				.unwrap();
+		}
+		let events = events.into_inner().unwrap();
+		assert_eq!(events.len(), 5);
+		let Event::Soundboard(Sound::Effect(effect)) = &events[4] else {
+			panic!("private effect");
+		};
+		assert_eq!(
+			(effect.channel, effect.guild, effect.user, effect.sound),
+			(Id(30), None, Id(5), Id(9))
 		);
 	}
 

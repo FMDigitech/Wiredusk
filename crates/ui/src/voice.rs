@@ -3068,7 +3068,7 @@ impl MessagingUi {
 		trigger.ctx.data_mut(|data| data.insert_temp(id, open));
 	}
 
-	/// The call bar's soundboard: Discord's default sounds, then the server's own.
+	/// The call bar's soundboard: Discord's default sounds, then a server call's own.
 	fn soundboard_popup(
 		&mut self,
 		trigger: &egui::Response,
@@ -3112,10 +3112,13 @@ impl MessagingUi {
 			ui.label(egui::RichText::new(note).size(12.0).color(colors.muted));
 		}
 		let guild = state.voice.active.as_ref().and_then(|call| call.guild);
-		let server = guild.and_then(|guild| state.guild(guild)).map_or_else(
-			|| "Server sounds".to_owned(),
-			|guild| format!("{} sounds", guild.name),
-		);
+		// A private call has only Discord's default sounds.
+		let server = guild.map(|guild| {
+			state.guild(guild).map_or_else(
+				|| "Server sounds".to_owned(),
+				|g| format!("{} sounds", g.name),
+			)
+		});
 		// Any sound can be played again, or another started, at any moment.
 		let mut clicked = None;
 		egui::ScrollArea::vertical()
@@ -3123,13 +3126,12 @@ impl MessagingUi {
 			.auto_shrink([false, true])
 			.show(ui, |ui| {
 				let sections = [
-					("Default sounds".to_owned(), state.default_sounds()),
-					(
-						server,
-						guild.map_or(&[][..], |guild| state.guild_sounds(guild)),
-					),
+					Some(("Default sounds".to_owned(), state.default_sounds())),
+					server
+						.zip(guild)
+						.map(|(title, guild)| (title, state.guild_sounds(guild))),
 				];
-				for (title, sounds) in sections {
+				for (title, sounds) in sections.into_iter().flatten() {
 					ui.add_space(6.0);
 					ui.label(design::medium(ui, &title, 12.0).color(colors.muted));
 					if sounds.is_empty() {
@@ -3645,8 +3647,6 @@ impl MessagingUi {
 		};
 		let phase = call.phase;
 		let camera = call.camera;
-		// The soundboard belongs to server calls; a DM call has no sounds to play.
-		let soundboard = call.guild.is_some();
 		let can_camera = self.voice_camera_available
 			&& state.can_camera(channel)
 			&& matches!(phase, Phase::Connected | Phase::Waiting);
@@ -3670,7 +3670,7 @@ impl MessagingUi {
 		let bar = ui.max_rect();
 		// A narrow stage sheds secondary controls (view toggles, device chevrons, then
 		// share) before anything overlaps; mute, deafen, camera and hang-up always stay.
-		let actions = control_width * if soundboard { 2.0 } else { 1.0 };
+		let actions = control_width * 2.0;
 		let essential = 3.0 * control_width + gap + hang_width;
 		let side = [watched.is_some(), focused, screen_focused]
 			.iter()
@@ -3814,23 +3814,21 @@ impl MessagingUi {
 		if actions_shown {
 			pill(&mut row, actions, |ui| {
 				self.screen_share_control(ui, state, control_width);
-				if soundboard {
-					let ready = state.demo || matches!(phase, Phase::Connected | Phase::Waiting);
-					let button = control(
-						ui,
-						crate::icons::Icon::Soundboard,
-						control_width,
-						ready,
-						STAGE_TEXT,
-						"Soundboard",
-						if ready {
-							"Play a sound for everyone in this channel"
-						} else {
-							"Join the call to use the soundboard"
-						},
-					);
-					self.soundboard_popup(&button, state, channel, commands);
-				}
+				let ready = state.demo || matches!(phase, Phase::Connected | Phase::Waiting);
+				let button = control(
+					ui,
+					crate::icons::Icon::Soundboard,
+					control_width,
+					ready,
+					STAGE_TEXT,
+					"Soundboard",
+					if ready {
+						"Play a sound for everyone in this call"
+					} else {
+						"Join the call to use the soundboard"
+					},
+				);
+				self.soundboard_popup(&button, state, channel, commands);
 			});
 		}
 		// While a watched share is enlarged, the red action stops watching, as in Discord.
@@ -4766,7 +4764,7 @@ impl MessagingUi {
 						},
 					)
 					.clicked();
-					let soundboard_ready = guild_id.is_some() && (state.demo || connected);
+					let soundboard_ready = state.demo || connected;
 					let soundboard = card_action(
 						ui,
 						width,
@@ -4774,10 +4772,8 @@ impl MessagingUi {
 						soundboard_ready,
 						false,
 						"Soundboard",
-						if guild_id.is_none() {
-							"The soundboard works in server voice channels"
-						} else if soundboard_ready {
-							"Play a sound for everyone in this channel"
+						if soundboard_ready {
+							"Play a sound for everyone in this call"
 						} else {
 							"Join the call to use the soundboard"
 						},

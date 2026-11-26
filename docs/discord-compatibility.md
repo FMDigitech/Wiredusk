@@ -2,8 +2,10 @@
 
 ## Voice soundboard — November 25, 2026
 
-The call bar of a joined **server** voice channel has a soundboard. Nothing below has been
-verified against a live normal account; the repository's tests are synthetic.
+The call bar of every joined call has a soundboard: a server voice channel offers Discord's
+default sounds and the server's own, a private (DM or group) call the default sounds only.
+Nothing below has been verified against a live normal account; the repository's tests are
+synthetic.
 
 | Claim | Status |
 | --- | --- |
@@ -15,6 +17,7 @@ verified against a live normal account; the repository's tests are synthetic.
 | Required permissions `SPEAK` and `USE_SOUNDBOARD` (bit 42), plus `USE_EXTERNAL_SOUNDS` (bit 45) for another server's sound; the sender must not be server-muted, server-deafened or suppressed | Documented; the client also disables the board while self-deafened, which is an **unverified** local choice |
 | Clip download from `https://cdn.discordapp.com/soundboard-sounds/{sound_id}`; clips are at most 512 KiB and 5.2 s | The CDN route and the upload limits are documented; the container format of a served clip and anonymous access are **unverified** |
 | Plays are not spaced locally: any sound can be sent again, or another started, while earlier plays are still waiting on the service (at most 8 in flight) | Local choice. Discord documents no client-side spacing; the service's own limit still answers with a rate-limit failure, shown in the popup |
+| Soundboard in a private call: the same send route on the DM channel, no permission bits checked locally, and `VOICE_CHANNEL_EFFECT_SEND` without `guild_id` for that channel | **Unofficial.** Discord's own client offers the soundboard in private calls; the API documents only guild voice channels |
 | Every client downloads and plays the clip itself after `VOICE_CHANNEL_EFFECT_SEND`, including the sender | **Unverified.** It is assumed from how the effect event is shaped; if the voice server mixes the sound into the call instead, local playback would double it |
 
 Bounds and failure behaviour:

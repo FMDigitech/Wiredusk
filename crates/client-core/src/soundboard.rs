@@ -1,4 +1,4 @@
-//! Soundboard of the joined guild call: bounded sound lists, in-flight plays and the
+//! Soundboard of the joined call: bounded sound lists, in-flight plays and the
 //! effect that tells the desktop which clip to play. No audio ever enters this state.
 use crate::{
 	Command as ClientCommand, State,
@@ -155,9 +155,6 @@ impl State {
 		if self.demo || self.auth != AuthState::Authenticated || !self.gateway_connected {
 			return Some("Soundboard unavailable while disconnected");
 		}
-		if !guild_call {
-			return Some("The soundboard works in server voice channels");
-		}
 		if !matches!(call.phase, Phase::Connected | Phase::Waiting) {
 			return Some("Join the call before using the soundboard");
 		}
@@ -167,7 +164,10 @@ impl State {
 		if call.deafened {
 			return Some("Undeafen to use the soundboard");
 		}
-		if self.permission(channel, VIEW_CHANNEL | SPEAK | USE_SOUNDBOARD) != Some(true) {
+		// A private call has no permission overwrites; Discord itself decides there.
+		if guild_call
+			&& self.permission(channel, VIEW_CHANNEL | SPEAK | USE_SOUNDBOARD) != Some(true)
+		{
 			return Some("You need permission to speak and use the soundboard here");
 		}
 		None
@@ -555,5 +555,24 @@ mod tests {
 		state.voice.active.as_mut().unwrap().server_muted = true;
 		assert!(state.soundboard_unavailable(Id(21)).is_some());
 		assert!(state.send_soundboard_sound(Id(21), &quack).is_none());
+
+		// A private call skips server permissions: default sounds play, server ones do not.
+		let mut state = joined(base);
+		let call = state.voice.active.as_mut().unwrap();
+		call.channel = Id(40);
+		call.guild = None;
+		assert_eq!(state.soundboard_unavailable(Id(40)), None);
+		assert!(
+			state
+				.send_soundboard_sound(Id(40), &sound(1, None))
+				.is_some()
+		);
+		assert!(state.send_soundboard_sound(Id(40), &quack).is_none());
+		state.voice.active.as_mut().unwrap().deafened = true;
+		assert!(
+			state
+				.send_soundboard_sound(Id(40), &sound(1, None))
+				.is_none()
+		);
 	}
 }
