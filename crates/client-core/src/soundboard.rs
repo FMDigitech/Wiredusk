@@ -124,6 +124,23 @@ impl State {
 	pub fn default_sounds(&self) -> &[Sound] {
 		&self.soundboard.defaults
 	}
+	/// The account's favorite sounds that are loaded here, in the account's saved order. The
+	/// list itself is read with the GIF favorites from the unofficial frecency settings.
+	pub fn favorite_sounds(&self) -> Vec<&Sound> {
+		let board = &self.soundboard;
+		self.emoji_frecency
+			.ranking
+			.favorite_sounds
+			.iter()
+			.filter_map(|id| {
+				board
+					.defaults
+					.iter()
+					.chain(board.guilds.iter().flat_map(|(_, sounds)| sounds))
+					.find(|sound| sound.id == *id)
+			})
+			.collect()
+	}
 	/// The sounds of `guild`, empty until its list arrives.
 	pub fn guild_sounds(&self, guild: Id) -> &[Sound] {
 		self.soundboard
@@ -430,6 +447,15 @@ mod tests {
 		assert!(state.soundboard.guilds.len() <= MAX_SERVERS);
 		assert!(state.guild_sounds(Id(1)).is_empty());
 		assert!(state.soundboard.bytes() <= MAX_BYTES);
+	}
+
+	#[test]
+	fn favorites_follow_the_saved_order_and_skip_sounds_not_loaded() {
+		let mut state = State::default();
+		state.load_demo_soundboard(vec![sound(1, None)], Id(10), vec![sound(2, Some(10))]);
+		state.emoji_frecency.ranking.favorite_sounds = vec![Id(2), Id(99), Id(1)];
+		let ids: Vec<_> = state.favorite_sounds().iter().map(|s| s.id).collect();
+		assert_eq!(ids, [Id(2), Id(1)]);
 	}
 
 	fn joined(bits: u128) -> State {

@@ -74,6 +74,7 @@ fn ranking(decoded: &Decoded) -> Ranking {
 	Ranking {
 		messages: decoded.frequent_emoji(Kind::Message),
 		reactions: decoded.frequent_emoji(Kind::Reaction),
+		favorite_sounds: decoded.favorite_sounds(),
 	}
 }
 

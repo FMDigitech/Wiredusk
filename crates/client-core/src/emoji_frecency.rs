@@ -8,6 +8,8 @@ use crate::{
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const MAX_FREQUENT_EMOJI: usize = 32;
+/// Favorite soundboard sounds kept from the account's settings.
+pub const MAX_FAVORITE_SOUNDS: usize = 256;
 pub const MAX_EMOJI_KEY: usize = 64;
 /// Distinct emoji awaiting a save; later new ones wait for the next batch.
 const MAX_PENDING: usize = 64;
@@ -34,6 +36,8 @@ pub struct EmojiUse {
 pub struct Ranking {
 	pub messages: Vec<String>,
 	pub reactions: Vec<String>,
+	/// Favorite soundboard sounds from the same settings read, in saved order.
+	pub favorite_sounds: Vec<model::Id>,
 }
 impl Ranking {
 	pub fn bytes(&self) -> usize {
@@ -43,9 +47,13 @@ impl Ranking {
 				keys.capacity() * size_of::<String>()
 					+ keys.iter().map(String::capacity).sum::<usize>()
 			})
-			.sum()
+			.sum::<usize>()
+			+ self.favorite_sounds.capacity() * size_of::<model::Id>()
 	}
 	fn valid(&self) -> bool {
+		self.favorite_sounds.len() <= MAX_FAVORITE_SOUNDS && self.keys_valid()
+	}
+	fn keys_valid(&self) -> bool {
 		[&self.messages, &self.reactions]
 			.into_iter()
 			.all(|keys| keys.len() <= MAX_FREQUENT_EMOJI && keys.iter().all(|key| valid_key(key)))

@@ -12,6 +12,8 @@ use std::collections::HashSet;
 pub const MAX_RESPONSE: usize = 6 * 1024 * 1024;
 pub(crate) const MAX_SUBTREE: usize = 512 * 1024;
 pub(crate) const MAX_ENTRIES: usize = 2048;
+/// Favorite soundboard sounds handed to the client.
+pub const MAX_FAVORITE_SOUNDS: usize = 256;
 
 pub struct Decoded {
 	pub version: u32,
@@ -19,6 +21,8 @@ pub struct Decoded {
 	/// Raw `emoji_frecency` (6) and `emoji_reaction_frecency` (13) subtrees; `None` when
 	/// present but unreadable, so a save never replaces what could not be read.
 	pub(crate) emoji: [Option<Vec<u8>>; 2],
+	/// Raw `favorite_soundboard_sounds` (8) subtree; `None` when present but unreadable.
+	sounds: Option<Vec<u8>>,
 }
 
 #[derive(Deserialize)]
@@ -108,6 +112,8 @@ pub fn decode_response(bytes: &[u8]) -> Result<Decoded, DecodeError> {
 	let mut subtree = None;
 	let mut emoji = [Some(Vec::new()), Some(Vec::new())];
 	let mut emoji_seen = [false; 2];
+	let mut sounds = Some(Vec::new());
+	let mut sounds_seen = false;
 	for field in fields(&wire)? {
 		match field.number {
 			1 if version.is_none() => {
@@ -140,6 +146,14 @@ pub fn decode_response(bytes: &[u8]) -> Result<Decoded, DecodeError> {
 					.filter(|value| value.len() <= MAX_SUBTREE)
 					.map(<[u8]>::to_vec);
 			}
+			// Soundboard favorites are optional too, and read with the same rules.
+			8 => {
+				sounds = (!std::mem::replace(&mut sounds_seen, true))
+					.then(|| field.message().ok())
+					.flatten()
+					.filter(|value| value.len() <= MAX_SUBTREE)
+					.map(<[u8]>::to_vec);
+			}
 			1 | 2 => return Err(DecodeError),
 			_ => {}
 		}
@@ -149,6 +163,7 @@ pub fn decode_response(bytes: &[u8]) -> Result<Decoded, DecodeError> {
 		version: version.unwrap_or(0),
 		subtree: subtree.unwrap_or_default(),
 		emoji,
+		sounds,
 	};
 	let mut keys = HashSet::new();
 	for field in fields(&decoded.subtree)? {
@@ -163,6 +178,33 @@ pub fn decode_response(bytes: &[u8]) -> Result<Decoded, DecodeError> {
 }
 
 impl Decoded {
+	/// The account's favorite soundboard sounds in saved order: unofficial
+	/// `FavoriteSoundboardSounds.sound_ids` (1), read as fixed64 (assumed), packed or varint.
+	/// Unreadable data yields no favorites instead of failing the whole settings read.
+	pub fn favorite_sounds(&self) -> Vec<model::Id> {
+		let Some(Ok(entries)) = self.sounds.as_deref().map(fields) else {
+			return Vec::new();
+		};
+		let mut ids = Vec::new();
+		let mut push = |id: u64| {
+			let id = model::Id(id);
+			if id.0 != 0 && ids.len() < MAX_FAVORITE_SOUNDS && !ids.contains(&id) {
+				ids.push(id);
+			}
+		};
+		for field in entries.iter().filter(|field| field.number == 1) {
+			if let Ok(id) = field.fixed64().or_else(|_| field.integer()) {
+				push(id);
+			} else if let Ok(packed) = field.message()
+				&& packed.len() % 8 == 0
+			{
+				for chunk in packed.as_chunks::<8>().0 {
+					push(u64::from_le_bytes(*chunk));
+				}
+			}
+		}
+		ids
+	}
 	/// Only a bounded native projection is retained by the client. Unsupported records survive saves.
 	pub fn favorites(&self) -> Result<Vec<Gif>, DecodeError> {
 		self.favorites_for(None)
@@ -353,6 +395,41 @@ mod tests {
 		serde_json::json!({"settings":STANDARD.encode(wire)})
 			.to_string()
 			.into_bytes()
+	}
+	#[test]
+	fn favorite_sounds_read_fixed_and_packed_ids_and_never_block_gif_favorites() {
+		let settings = |sounds: &[u8]| {
+			let mut wire = Vec::new();
+			message(2, b"", &mut wire);
+			wire.extend_from_slice(sounds);
+			let bytes = serde_json::json!({"settings":STANDARD.encode(wire)}).to_string();
+			decode_response(bytes.as_bytes()).unwrap()
+		};
+		// Fixed64 entries in saved order: a zero id and a repeat are skipped.
+		let mut favorites = Vec::new();
+		for id in [42u64, 0, 7, 42] {
+			crate::guild_folders::fixed64_field(1, id, &mut favorites);
+		}
+		let mut packed = Vec::new();
+		for id in [9u64, 3] {
+			packed.extend_from_slice(&id.to_le_bytes());
+		}
+		message(1, &packed, &mut favorites);
+		let mut wire = Vec::new();
+		message(8, &favorites, &mut wire);
+		assert_eq!(
+			settings(&wire).favorite_sounds(),
+			[42, 7, 9, 3].map(model::Id)
+		);
+		// A malformed or repeated subtree yields no favorites, and GIF favorites still read.
+		let mut broken = Vec::new();
+		message(8, &[0x09, 1, 2], &mut broken);
+		assert!(settings(&broken).favorite_sounds().is_empty());
+		let mut repeated = wire.clone();
+		repeated.extend_from_slice(&wire);
+		let decoded = settings(&repeated);
+		assert!(decoded.favorite_sounds().is_empty());
+		assert!(decoded.favorites().unwrap().is_empty());
 	}
 	fn catalog(count: usize) -> Decoded {
 		let mut subtree = Vec::new();

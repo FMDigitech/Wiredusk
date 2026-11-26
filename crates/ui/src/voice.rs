@@ -3103,6 +3103,12 @@ impl MessagingUi {
 		if let Some(command) = state.request_default_sounds() {
 			commands.push(command);
 		}
+		// Favorites come from the same account settings read as the GIF favorites.
+		if !state.gifs.sync_attempted
+			&& let Some(command) = state.request_gif_favorites()
+		{
+			commands.push(command);
+		}
 		ui.label(design::semibold(ui, "Soundboard", 15.0).color(colors.text_strong));
 		let reason = if state.demo {
 			Some("Sounds are not played in the offline preview")
@@ -3121,7 +3127,13 @@ impl MessagingUi {
 		};
 		// Defaults, the call's own server, then (with Nitro) every other server that has sounds,
 		// in server-list order. A private call without Nitro has the defaults only.
-		let mut sections = vec![("Default sounds".to_owned(), state.default_sounds())];
+		let favorites: Vec<model::soundboard::Sound> =
+			state.favorite_sounds().into_iter().cloned().collect();
+		let mut sections = Vec::new();
+		if !favorites.is_empty() {
+			sections.push(("Favorites".to_owned(), favorites.as_slice()));
+		}
+		sections.push(("Default sounds".to_owned(), state.default_sounds()));
 		if let Some(guild) = guild {
 			sections.push((title(guild), state.guild_sounds(guild)));
 		}

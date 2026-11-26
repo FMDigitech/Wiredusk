@@ -19,6 +19,7 @@ synthetic.
 | Clip download from `https://cdn.discordapp.com/soundboard-sounds/{sound_id}`; clips are at most 512 KiB and 5.2 s | The CDN route and the upload limits are documented; the container format of a served clip and anonymous access are **unverified** |
 | Plays are not spaced locally: any sound can be sent again, or another started, while earlier plays are still waiting on the service (at most 8 in flight) | Local choice. Discord documents no client-side spacing; the service's own limit still answers with a rate-limit failure, shown in the popup |
 | Soundboard in a private call: the same send route on the DM channel, no permission bits checked locally, and `VOICE_CHANNEL_EFFECT_SEND` without `guild_id` for that channel | **Unofficial.** Discord's own client offers the soundboard in private calls; the API documents only guild voice channels |
+| Favorite sounds come from `GET /users/@me/settings-proto/2` (FrecencyUserSettings), field 8 `favorite_soundboard_sounds`, sound ids in field 1, shown first in the popup; read only, never written | **Unofficial and unverified.** The field numbers come from community protobuf definitions; ids are accepted as fixed64, packed or varint, and an unreadable subtree only hides favorites |
 | Every client downloads and plays the clip itself after `VOICE_CHANNEL_EFFECT_SEND`, including the sender | **Unverified.** It is assumed from how the effect event is shaped; if the voice server mixes the sound into the call instead, local playback would double it |
 
 Bounds and failure behaviour:
