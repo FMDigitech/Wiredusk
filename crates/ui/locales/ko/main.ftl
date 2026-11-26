@@ -2300,6 +2300,8 @@ reading-layout-settings-channel-and-conversation-list-width-in-wide-windows = �
 reading-layout-settings-keep-the-server-member-list-open = 창이 충분히 넓으면 서버 멤버 목록을 열어 둡니다.
 # Context: layout_settings
 reading-layout-settings-keep-the-member-list-open-in-direct-messages = 창이 충분히 넓으면 다이렉트 메시지와 그룹 메시지의 멤버 목록을 열어 둡니다.
+reading-layout-settings-show-voice-panel = Voice Connected 패널 표시
+reading-layout-settings-show-voice-panel-description = Discord처럼 왼쪽 아래 계정 위에 통화 패널도 표시합니다.
 # Context: layout_settings
 reading-layout-settings-layout = 레이아웃
 # Context: layout_settings

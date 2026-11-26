@@ -2838,7 +2838,8 @@ impl MessagingUi {
 					self.reconnecting_banner(ui, first);
 					divider(ui);
 				}
-				if in_call && !posta::ENABLED {
+				// Posta keeps the call bar above the chat; this panel is an opt-in extra there.
+				if in_call && (!posta::ENABLED || self.reading_preferences.voice_panel) {
 					if self.voice_stream_section(ui, state) {
 						divider(ui);
 					}

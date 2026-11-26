@@ -2338,6 +2338,8 @@ reading-layout-settings-channel-and-conversation-list-width-in-wide-windows = Ch
 reading-layout-settings-keep-the-server-member-list-open = Keep the server member list open when the window is wide enough.
 # Context: layout_settings
 reading-layout-settings-keep-the-member-list-open-in-direct-messages = Keep the member list open in direct and group messages when the window is wide enough.
+reading-layout-settings-show-voice-panel = Show the Voice Connected panel
+reading-layout-settings-show-voice-panel-description = Also show the call panel above your account at the bottom left, as in Discord.
 # Context: layout_settings
 reading-layout-settings-layout = Layout
 # Context: layout_settings

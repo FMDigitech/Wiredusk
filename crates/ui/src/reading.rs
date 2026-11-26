@@ -103,6 +103,15 @@ impl MessagingUi {
 				Some("reading-layout-settings-keep-the-member-list-open-in-direct-messages"),
 				&mut value.show_members_dms,
 			);
+			if crate::posta::ENABLED {
+				design::card_divider(ui);
+				design::switch(
+					ui,
+					"reading-layout-settings-show-voice-panel",
+					Some("reading-layout-settings-show-voice-panel-description"),
+					&mut value.voice_panel,
+				);
+			}
 		});
 		if reset {
 			let defaults = ReadingPreferences::default();
@@ -110,6 +119,7 @@ impl MessagingUi {
 			value.sidebar_width = defaults.sidebar_width;
 			value.show_members = defaults.show_members;
 			value.show_members_dms = defaults.show_members_dms;
+			value.voice_panel = defaults.voice_panel;
 			self.reading_save_requested = true;
 		}
 		self.reading_save_notice(ui, demo);
@@ -387,6 +397,7 @@ mod tests {
 			scroll_speed_percent: 100,
 			hide_media_links: true,
 			confirm_external_links: true,
+			voice_panel: false,
 		};
 		view.apply_reading_preferences(&ctx, custom);
 		for _ in 0..3 {

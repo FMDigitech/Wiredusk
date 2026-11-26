@@ -2258,6 +2258,8 @@ reading-layout-settings-channel-and-conversation-list-width-in-wide-windows = La
 reading-layout-settings-keep-the-server-member-list-open = Mantiene aperto l'elenco dei membri del server quando la finestra è abbastanza ampia.
 # Context: layout_settings
 reading-layout-settings-keep-the-member-list-open-in-direct-messages = Mantiene aperto l'elenco dei membri nei messaggi diretti e di gruppo quando la finestra è abbastanza ampia.
+reading-layout-settings-show-voice-panel = Mostra il riquadro Voice Connected
+reading-layout-settings-show-voice-panel-description = Mostra anche il riquadro della chiamata sopra il tuo account, in basso a sinistra, come su Discord.
 # Context: layout_settings
 reading-layout-settings-layout = Disposizione
 # Context: layout_settings

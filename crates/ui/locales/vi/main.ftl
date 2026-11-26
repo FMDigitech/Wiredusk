@@ -2344,6 +2344,8 @@ reading-layout-settings-channel-and-conversation-list-width-in-wide-windows = Ch
 reading-layout-settings-keep-the-server-member-list-open = Giữ danh sách thành viên máy chủ mở khi cửa sổ đủ rộng.
 # Context: layout_settings
 reading-layout-settings-keep-the-member-list-open-in-direct-messages = Giữ danh sách thành viên mở trong tin nhắn trực tiếp và nhóm khi cửa sổ đủ rộng.
+reading-layout-settings-show-voice-panel = Hiển thị bảng Voice Connected
+reading-layout-settings-show-voice-panel-description = Hiển thị thêm bảng cuộc gọi phía trên tài khoản của bạn ở góc dưới bên trái, như trên Discord.
 # Context: layout_settings
 reading-layout-settings-layout = Bố cục
 # Context: layout_settings
