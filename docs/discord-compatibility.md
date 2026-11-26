@@ -2,14 +2,15 @@
 
 ## Voice soundboard — November 25, 2026
 
-The call bar of every joined call has a soundboard: a server voice channel offers Discord's
-default sounds and the server's own, a private (DM or group) call the default sounds only.
+The call bar of every joined call has a soundboard: Discord's default sounds, a server call's own
+sounds and, for a Nitro account, the sounds of every other joined server (at most 100).
 Nothing below has been verified against a live normal account; the repository's tests are
 synthetic.
 
 | Claim | Status |
 | --- | --- |
-| Gateway opcode 31 [Request Soundboard Sounds](https://docs.discord.com/developers/events/gateway-events#request-soundboard-sounds) with `{"guild_ids":[…]}`, sent once after a guild join for that server only | Documented for bots; use by a normal-account session **unverified** |
+| Gateway opcode 31 [Request Soundboard Sounds](https://docs.discord.com/developers/events/gateway-events#request-soundboard-sounds) with `{"guild_ids":[…]}`, sent once after joining a call: the call's server, plus every other joined server for a Nitro account | Documented for bots; use by a normal-account session, and listing several servers in one request, **unverified** |
+| Nitro is read as READY `user.premium_type == 2` and unlocks other servers' sounds in any call; a server call still needs `USE_EXTERNAL_SOUNDS` | `premium_type` and the permission are documented; which tiers include this perk is **unverified** (Nitro Basic is assumed not to) |
 | Dispatches `SOUNDBOARD_SOUNDS`, `GUILD_SOUNDBOARD_SOUND_CREATE`/`UPDATE`/`DELETE`, `GUILD_SOUNDBOARD_SOUNDS_UPDATE` | Documented for bots; whether a normal account receives them, and whether READY already carries the lists, **unverified** |
 | Dispatch `VOICE_CHANNEL_EFFECT_SEND` with `sound_id`/`sound_volume` | Documented for bots; delivery to a normal account **unverified** |
 | REST `GET /soundboard-default-sounds` (default sounds, integer or string IDs) | Documented; normal-account use **unverified** |

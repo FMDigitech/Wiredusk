@@ -172,9 +172,29 @@ impl State {
 		}
 		None
 	}
-	/// Whether the server's own sounds are usable here; another server's need an extra bit.
-	pub fn can_use_external_sounds(&self, channel: Id) -> bool {
-		self.permission(channel, USE_EXTERNAL_SOUNDS) == Some(true)
+	/// Nitro (premium type 2) plays any joined server's sounds in any call; the mapping of
+	/// this perk to the premium type is unverified.
+	pub fn soundboard_nitro(&self) -> bool {
+		self.premium_type == 2
+	}
+	/// Why this one sound cannot play in `channel` although the board itself is usable:
+	/// another server's sound needs Nitro and, in a server call, the documented
+	/// external-sounds permission. A private call has no permission overwrites.
+	pub fn sound_blocked(&self, channel: Id, sound: &Sound) -> Option<&'static str> {
+		if !sound.available {
+			return Some("This sound needs a higher server boost level");
+		}
+		let call_guild = self.voice.active.as_ref().and_then(|call| call.guild);
+		if sound.guild.is_none() || sound.guild == call_guild {
+			return None;
+		}
+		if !self.soundboard_nitro() {
+			return Some("Sounds from other servers need Nitro");
+		}
+		if call_guild.is_some() && self.permission(channel, USE_EXTERNAL_SOUNDS) != Some(true) {
+			return Some("This server does not allow sounds from other servers");
+		}
+		None
 	}
 	/// Reads the default sounds once; the popup calls this each time it opens.
 	pub fn request_default_sounds(&mut self) -> Option<ClientCommand> {
@@ -199,15 +219,12 @@ impl State {
 			self.soundboard.status = Some(reason);
 			return None;
 		}
-		let call = self
-			.voice
+		self.voice
 			.active
 			.as_ref()
 			.filter(|call| call.channel == channel)?;
-		let external = sound.guild.is_some_and(|guild| Some(guild) != call.guild);
 		if self.soundboard.pending.len() >= MAX_PENDING
-			|| !sound.available
-			|| (external && !self.can_use_external_sounds(channel))
+			|| self.sound_blocked(channel, sound).is_some()
 		{
 			return None;
 		}
@@ -253,10 +270,18 @@ impl State {
 	/// A `Failure` that ends the session is returned for the caller to apply.
 	fn reconcile_soundboard(&mut self, event: Event) -> Result<(), Failure> {
 		let active_guild = self.voice.active.as_ref().and_then(|call| call.guild);
+		// With Nitro the gateway also asks for every other joined server's list.
+		let joined = |guild: Id| self.soundboard_nitro() && self.guild(guild).is_some();
+		let admit = match &event {
+			Event::Sounds { guild, .. } => joined(*guild),
+			_ => false,
+		};
 		let board = &mut self.soundboard;
 		match event {
 			Event::Sounds { guild, sounds } => {
-				if Some(guild) == active_guild || board.guilds.iter().any(|(id, _)| *id == guild) {
+				if Some(guild) == active_guild
+					|| admit || board.guilds.iter().any(|(id, _)| *id == guild)
+				{
 					board.replace(guild, sounds);
 				}
 			}
@@ -573,6 +598,42 @@ mod tests {
 			state
 				.send_soundboard_sound(Id(40), &sound(1, None))
 				.is_none()
+		);
+
+		// Nitro plays another joined server's sound in a private call and admits its list;
+		// a server call still needs the external-sounds bit.
+		let mut state = joined(base);
+		let call = state.voice.active.as_mut().unwrap();
+		call.channel = Id(40);
+		call.guild = None;
+		state.apply_soundboard(Event::Sounds {
+			guild: Id(10),
+			sounds: vec![quack.clone()],
+		});
+		assert!(state.guild_sounds(Id(10)).is_empty());
+		assert!(state.sound_blocked(Id(40), &quack).is_some());
+		state.premium_type = 2;
+		assert_eq!(state.sound_blocked(Id(40), &quack), None);
+		assert!(state.send_soundboard_sound(Id(40), &quack).is_some());
+		state.apply_soundboard(Event::Sounds {
+			guild: Id(10),
+			sounds: vec![quack.clone()],
+		});
+		state.apply_soundboard(Event::Sounds {
+			guild: Id(77),
+			sounds: vec![sound(13, Some(77))],
+		});
+		assert_eq!(state.guild_sounds(Id(10)).len(), 1);
+		assert!(state.guild_sounds(Id(77)).is_empty(), "only joined servers");
+		let mut state = joined(base | p::USE_SOUNDBOARD);
+		state.premium_type = 2;
+		assert!(state.sound_blocked(Id(21), &sound(12, Some(77))).is_some());
+		let mut state = joined(base | p::USE_SOUNDBOARD | p::USE_EXTERNAL_SOUNDS);
+		state.premium_type = 2;
+		assert!(
+			state
+				.send_soundboard_sound(Id(21), &sound(12, Some(77)))
+				.is_some()
 		);
 	}
 }

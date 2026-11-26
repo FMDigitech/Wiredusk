@@ -11,8 +11,10 @@ pub const MAX_EMOJI: usize = 32;
 pub const MAX_SERVER_SOUNDS: usize = 96;
 /// Default sounds Discord ships; documented as 8 at the time of writing.
 pub const MAX_DEFAULT_SOUNDS: usize = 32;
-/// Servers whose sounds stay in memory at once.
-pub const MAX_SERVERS: usize = 8;
+/// Servers whose sounds stay in memory at once. With Nitro every joined server's sounds are
+/// offered in a call; Discord's own server limit is 100 (200 with Nitro), so the rest are
+/// simply not listed. About 1.5 MiB in the worst case, far less for real lists.
+pub const MAX_SERVERS: usize = 100;
 /// Per-sound memory estimate used for the byte bound.
 pub const MAX_SOUND_BYTES: usize = size_of::<Sound>() + MAX_NAME + MAX_EMOJI;
 /// All retained sounds together.

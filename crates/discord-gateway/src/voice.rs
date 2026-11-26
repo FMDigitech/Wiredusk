@@ -9,7 +9,7 @@ use discord_protocol::{
 	CallDto, ChannelInfoDto, GuildDto, UserDto, VoiceChannelStartTimeDto, VoiceMemberDto,
 	VoiceServerDto, VoiceStateDto, decode, soundboard, stream,
 };
-use model::{Id, Member, User};
+use model::{Id, Member, User, soundboard::MAX_SERVERS};
 use serde_json::json;
 use std::{collections::BTreeMap, time::Duration};
 use tokio::time::Instant;
@@ -40,6 +40,10 @@ struct WatchAttempt {
 #[derive(Default)]
 pub(super) struct Calls {
 	pub(super) allowed: BTreeMap<Id, Option<Id>>,
+	/// Nitro lets a sound from any joined server play in any call (unverified premium mapping).
+	pub(super) external_sounds: bool,
+	/// Servers whose sound lists the last opcode 31 asked for; at most [`MAX_SERVERS`].
+	sound_guilds: Vec<Id>,
 	pub(super) active: Option<(Id, u64)>,
 	active_guild: Option<Id>,
 	// One validated, redacted/zeroizing candidate; ownership requires transport confirmation.
@@ -467,19 +471,32 @@ impl Calls {
 			)
 		})
 	}
-	/// Documented opcode 31 (Request Soundboard Sounds) for the joined guild call. The reply
-	/// arrives as `SOUNDBOARD_SOUNDS`; nothing is requested for a private call.
-	pub(super) fn soundboard_packet(&self, channel: Id) -> Option<Frame> {
-		let guild = self.active_guild?;
-		(self.active.is_some_and(|(active, _)| active == channel)
-			&& self.allowed.get(&channel) == Some(&Some(guild)))
-		.then(|| {
-			Frame::Text(
-				json!({"op":31,"d":{"guild_ids":[guild]}})
-					.to_string()
-					.into(),
-			)
-		})
+	/// Documented opcode 31 (Request Soundboard Sounds) once a call is joined: the call's own
+	/// server, then, with Nitro, every other joined server, bounded by [`MAX_SERVERS`]. Each
+	/// reply arrives as `SOUNDBOARD_SOUNDS`; a private call without Nitro requests nothing.
+	pub(super) fn soundboard_packet(&mut self, channel: Id) -> Option<Frame> {
+		if !self.active.is_some_and(|(active, _)| active == channel)
+			|| self.allowed.get(&channel) != Some(&self.active_guild)
+		{
+			return None;
+		}
+		let mut guilds: Vec<Id> = self.active_guild.into_iter().collect();
+		if self.external_sounds {
+			for guild in self.allowed.values().flatten() {
+				if guilds.len() == MAX_SERVERS {
+					break;
+				}
+				if !guilds.contains(guild) {
+					guilds.push(*guild);
+				}
+			}
+		}
+		if guilds.is_empty() {
+			return None;
+		}
+		let frame = Frame::Text(json!({"op":31,"d":{"guild_ids":guilds}}).to_string().into());
+		self.sound_guilds = guilds;
+		Some(frame)
 	}
 	/// Soundboard dispatches of the joined call only: sound lists of its guild, and effects
 	/// played in it, a private call's included. Soundboard data is optional and its
@@ -515,15 +532,15 @@ impl Calls {
 			}
 			return Ok(());
 		}
-		let Some(guild) = self.active_guild else {
-			return Ok(());
-		};
+		// Only servers the last request named; their lists are reconciled while in the call.
+		let requested = |guild: Id| self.sound_guilds.contains(&guild);
 		let event = match kind {
 			"SOUNDBOARD_SOUNDS" | "GUILD_SOUNDBOARD_SOUNDS_UPDATE" => {
 				let Ok(update) = decode::<soundboard::GuildSounds>(data) else {
 					return Ok(());
 				};
-				(update.guild_id == guild).then(|| Sound::Sounds {
+				let guild = update.guild_id;
+				requested(guild).then(|| Sound::Sounds {
 					guild,
 					sounds: update.soundboard_sounds.into_sounds(Some(guild)),
 				})
@@ -533,16 +550,16 @@ impl Calls {
 					return Ok(());
 				};
 				sound
-					.into_sound(Some(guild))
-					.filter(|sound| sound.guild == Some(guild))
+					.into_sound(None)
+					.filter(|sound| sound.guild.is_some_and(requested))
 					.map(Sound::Changed)
 			}
 			"GUILD_SOUNDBOARD_SOUND_DELETE" => {
 				let Ok(deleted) = decode::<soundboard::SoundDeleted>(data) else {
 					return Ok(());
 				};
-				(deleted.guild_id == guild).then_some(Sound::Deleted {
-					guild,
+				requested(deleted.guild_id).then_some(Sound::Deleted {
+					guild: deleted.guild_id,
 					sound: deleted.sound_id.0,
 				})
 			}
@@ -2705,8 +2722,29 @@ mod tests {
 				.dispatch("VOICE_CHANNEL_EFFECT_SEND", data, Some(Id(1)), &emit)
 				.unwrap();
 		}
+		// With Nitro the same private call asks for every joined server's sounds and keeps
+		// only the lists it asked for.
+		calls.external_sounds = true;
+		calls.allowed.insert(Id(20), Some(Id(10)));
+		calls.allowed.insert(Id(21), Some(Id(10)));
+		calls.allowed.insert(Id(22), Some(Id(12)));
+		let Frame::Text(request) = calls.soundboard_packet(Id(30)).unwrap() else {
+			panic!("nitro request");
+		};
+		assert_eq!(
+			serde_json::from_str::<serde_json::Value>(&request).unwrap(),
+			json!({"op":31,"d":{"guild_ids":["10","12"]}})
+		);
+		for data in [
+			br#"{"guild_id":"12","soundboard_sounds":[{"sound_id":"8","name":"boom","guild_id":"12"}]}"#.as_slice(),
+			br#"{"guild_id":"11","soundboard_sounds":[{"sound_id":"9","name":"nope","guild_id":"11"}]}"#,
+		] {
+			calls
+				.dispatch("SOUNDBOARD_SOUNDS", data, Some(Id(1)), &emit)
+				.unwrap();
+		}
 		let events = events.into_inner().unwrap();
-		assert_eq!(events.len(), 5);
+		assert_eq!(events.len(), 6);
 		let Event::Soundboard(Sound::Effect(effect)) = &events[4] else {
 			panic!("private effect");
 		};
@@ -2714,6 +2752,10 @@ mod tests {
 			(effect.channel, effect.guild, effect.user, effect.sound),
 			(Id(30), None, Id(5), Id(9))
 		);
+		assert!(matches!(
+			&events[5],
+			Event::Soundboard(Sound::Sounds { guild: Id(12), sounds }) if sounds.len() == 1
+		));
 	}
 
 	#[test]

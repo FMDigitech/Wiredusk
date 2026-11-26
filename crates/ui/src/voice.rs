@@ -3068,7 +3068,8 @@ impl MessagingUi {
 		trigger.ctx.data_mut(|data| data.insert_temp(id, open));
 	}
 
-	/// The call bar's soundboard: Discord's default sounds, then a server call's own.
+	/// The call bar's soundboard: Discord's default sounds, a server call's own, then with Nitro
+	/// every other server's.
 	fn soundboard_popup(
 		&mut self,
 		trigger: &egui::Response,
@@ -3112,26 +3113,35 @@ impl MessagingUi {
 			ui.label(egui::RichText::new(note).size(12.0).color(colors.muted));
 		}
 		let guild = state.voice.active.as_ref().and_then(|call| call.guild);
-		// A private call has only Discord's default sounds.
-		let server = guild.map(|guild| {
-			state.guild(guild).map_or_else(
+		let title = |id: Id| {
+			state.guild(id).map_or_else(
 				|| "Server sounds".to_owned(),
 				|g| format!("{} sounds", g.name),
 			)
-		});
+		};
+		// Defaults, the call's own server, then (with Nitro) every other server that has sounds,
+		// in server-list order. A private call without Nitro has the defaults only.
+		let mut sections = vec![("Default sounds".to_owned(), state.default_sounds())];
+		if let Some(guild) = guild {
+			sections.push((title(guild), state.guild_sounds(guild)));
+		}
+		if state.soundboard_nitro() {
+			sections.extend(
+				state
+					.guilds
+					.iter()
+					.filter(|other| Some(other.id) != guild)
+					.map(|other| (title(other.id), state.guild_sounds(other.id)))
+					.filter(|(_, sounds)| !sounds.is_empty()),
+			);
+		}
 		// Any sound can be played again, or another started, at any moment.
 		let mut clicked = None;
 		egui::ScrollArea::vertical()
 			.max_height(320.0)
 			.auto_shrink([false, true])
 			.show(ui, |ui| {
-				let sections = [
-					Some(("Default sounds".to_owned(), state.default_sounds())),
-					server
-						.zip(guild)
-						.map(|(title, guild)| (title, state.guild_sounds(guild))),
-				];
-				for (title, sounds) in sections.into_iter().flatten() {
+				for (title, sounds) in sections {
 					ui.add_space(6.0);
 					ui.label(design::medium(ui, &title, 12.0).color(colors.muted));
 					if sounds.is_empty() {
@@ -3146,7 +3156,7 @@ impl MessagingUi {
 					ui.horizontal_wrapped(|ui| {
 						ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
 						for sound in sounds {
-							let usable = reason.is_none() && sound.available;
+							let blocked = reason.or_else(|| state.sound_blocked(channel, sound));
 							let label = match &sound.emoji {
 								Some(model::soundboard::Emoji::Unicode(emoji)) => {
 									format!("{emoji} {}", sound.name)
@@ -3155,18 +3165,14 @@ impl MessagingUi {
 							};
 							let response = ui
 								.add_enabled(
-									usable,
+									blocked.is_none(),
 									egui::Button::new(
 										egui::RichText::new(label.as_str()).size(13.0),
 									)
 									.fill(colors.hover)
 									.corner_radius(8),
 								)
-								.on_disabled_hover_text(if sound.available {
-									reason.unwrap_or_default()
-								} else {
-									"This sound needs a higher server boost level"
-								});
+								.on_disabled_hover_text(blocked.unwrap_or_default());
 							if response.clicked() {
 								clicked = Some(sound.clone());
 							}
