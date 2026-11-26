@@ -108,6 +108,7 @@ impl State {
 	/// One batched save once uses have waited [`SAVE_DELAY`], never beside a GIF favorites sync,
 	/// since both write the same versioned settings.
 	pub fn take_emoji_frecency_command(&mut self, now: Instant) -> Option<Command> {
+		let sound_saving = self.sound_favorite_saving();
 		let frecency = &mut self.emoji_frecency;
 		if frecency.in_flight.is_some()
 			|| frecency
@@ -115,6 +116,7 @@ impl State {
 				.is_none_or(|since| now.duration_since(since) < SAVE_DELAY)
 			|| !(self.auth == AuthState::Authenticated && self.gateway_connected)
 			|| self.gifs.sync_pending.is_some()
+			|| sound_saving
 		{
 			return None;
 		}

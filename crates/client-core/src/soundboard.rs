@@ -3,6 +3,7 @@
 use crate::{
 	Command as ClientCommand, State,
 	auth::{AuthState, Failure},
+	emoji_frecency::{MAX_FAVORITE_SOUNDS, Ranking},
 	voice::Phase,
 };
 use model::{
@@ -91,6 +92,9 @@ pub struct Soundboard {
 	pending: Vec<(u64, Id)>,
 	status: Option<&'static str>,
 	sequence: u64,
+	/// The one favorite change being saved, and the list to restore if it fails.
+	favorite_saving: Option<u64>,
+	favorite_undo: Option<Vec<Id>>,
 }
 impl Soundboard {
 	pub(crate) fn reset(&mut self) {
@@ -255,6 +259,77 @@ impl State {
 			source_guild: sound.guild,
 			request,
 		}))
+	}
+	pub fn is_favorite_sound(&self, sound: Id) -> bool {
+		self.emoji_frecency.ranking.favorite_sounds.contains(&sound)
+	}
+	pub fn sound_favorite_saving(&self) -> bool {
+		self.soundboard.favorite_saving.is_some()
+	}
+	/// Stars or unstars `sound` at once and saves it to the account's frecency settings. One
+	/// change at a time, never beside a GIF favorites or emoji save, which write the same
+	/// versioned settings; a failed save restores the previous list and is not retried.
+	pub fn toggle_sound_favorite(&mut self, sound: &Sound) -> Option<ClientCommand> {
+		let online = self.auth == AuthState::Authenticated && self.gateway_connected;
+		if !self.demo && !online {
+			self.soundboard.status = Some("Favorites can be changed once connected");
+			return None;
+		}
+		if self.sound_favorite_saving()
+			|| self.gifs.sync_pending.is_some()
+			|| self.emoji_frecency_saving()
+		{
+			self.soundboard.status = Some("Another setting is saving; try again in a moment");
+			return None;
+		}
+		let favorites = &mut self.emoji_frecency.ranking.favorite_sounds;
+		let favorite = !favorites.contains(&sound.id);
+		if favorite && favorites.len() >= MAX_FAVORITE_SOUNDS {
+			self.soundboard.status = Some("The favorites list is full");
+			return None;
+		}
+		self.soundboard.favorite_undo = Some(favorites.clone());
+		if favorite {
+			favorites.push(sound.id);
+		} else {
+			favorites.retain(|id| *id != sound.id);
+		}
+		self.soundboard.sequence = self.soundboard.sequence.wrapping_add(1);
+		let request = self.soundboard.sequence;
+		self.soundboard.favorite_saving = Some(request);
+		self.soundboard.status = None;
+		Some(ClientCommand::SoundFavorite {
+			request,
+			sound: sound.id,
+			favorite,
+		})
+	}
+	/// Call before the host replaces or shuts down its account connection.
+	pub fn interrupt_sound_favorite(&mut self) {
+		if self.soundboard.favorite_saving.take().is_some()
+			&& let Some(undo) = self.soundboard.favorite_undo.take()
+		{
+			self.emoji_frecency.ranking.favorite_sounds = undo;
+		}
+	}
+	pub(crate) fn apply_sound_favorite(&mut self, request: u64, result: Result<Ranking, Failure>) {
+		if self.soundboard.favorite_saving != Some(request) {
+			return;
+		}
+		self.soundboard.favorite_saving = None;
+		let undo = self.soundboard.favorite_undo.take();
+		match result {
+			Ok(ranking) => self.apply_emoji_ranking(ranking),
+			Err(failure) => {
+				if let Some(undo) = undo {
+					self.emoji_frecency.ranking.favorite_sounds = undo;
+				}
+				self.soundboard.status = Some("The favorite could not be saved");
+				if failure.ends_session() && failure != Failure::Capacity {
+					self.fail(failure);
+				}
+			}
+		}
 	}
 	/// Synthetic sound lists for offline fixtures; never read from or sent to Discord.
 	pub fn load_demo_soundboard(&mut self, defaults: Vec<Sound>, guild: Id, sounds: Vec<Sound>) {
@@ -456,6 +531,51 @@ mod tests {
 		state.emoji_frecency.ranking.favorite_sounds = vec![Id(2), Id(99), Id(1)];
 		let ids: Vec<_> = state.favorite_sounds().iter().map(|s| s.id).collect();
 		assert_eq!(ids, [Id(2), Id(1)]);
+	}
+
+	#[test]
+	fn a_star_shows_at_once_waits_for_other_saves_and_a_failure_restores_it() {
+		let mut state = State {
+			auth: AuthState::Authenticated,
+			gateway_connected: true,
+			..State::default()
+		};
+		state.emoji_frecency.ranking.favorite_sounds = vec![Id(1)];
+		// The GIF favorites write the same versioned settings, so the star waits for them.
+		state.gifs.sync_pending = Some(1);
+		assert!(state.toggle_sound_favorite(&sound(2, None)).is_none());
+		assert!(state.soundboard_status().is_some());
+		state.gifs.sync_pending = None;
+		let Some(ClientCommand::SoundFavorite {
+			request,
+			sound: Id(2),
+			favorite: true,
+		}) = state.toggle_sound_favorite(&sound(2, None))
+		else {
+			panic!("star saved");
+		};
+		assert!(state.is_favorite_sound(Id(2)));
+		assert!(state.toggle_sound_favorite(&sound(1, None)).is_none());
+		assert!(state.request_gif_favorites().is_none());
+		state.apply_sound_favorite(request, Err(Failure::RateLimited));
+		assert_eq!(state.emoji_frecency.ranking.favorite_sounds, [Id(1)]);
+		assert!(state.soundboard_status().is_some());
+		// A confirmed save takes the account's list as saved.
+		let Some(ClientCommand::SoundFavorite { request, .. }) =
+			state.toggle_sound_favorite(&sound(1, None))
+		else {
+			panic!("unstar saved");
+		};
+		assert!(!state.is_favorite_sound(Id(1)));
+		state.apply_sound_favorite(
+			request,
+			Ok(Ranking {
+				favorite_sounds: vec![Id(5)],
+				..Ranking::default()
+			}),
+		);
+		assert_eq!(state.emoji_frecency.ranking.favorite_sounds, [Id(5)]);
+		assert!(!state.sound_favorite_saving());
 	}
 
 	fn joined(bits: u128) -> State {

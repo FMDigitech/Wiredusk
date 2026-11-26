@@ -79,6 +79,37 @@ fn ranking(decoded: &Decoded) -> Ranking {
 }
 
 impl DiscordApi {
+	/// Adds or removes one favorite soundboard sound against a fresh read, then confirms the
+	/// saved settings changed only that sound. The caller never retries a failed save.
+	pub async fn sound_favorite(
+		&self,
+		sound: model::Id,
+		favorite: bool,
+	) -> Result<Ranking, Failure> {
+		let current = self.read_gif_favorites().await?;
+		if current.favorite_sounds().contains(&sound) == favorite {
+			return Ok(ranking(&current));
+		}
+		let patch = gif_favorites::encode_sound_favorite(&current, sound, favorite)
+			.map_err(|_| Failure::ProtocolAt("sound-favorites-sync-unsupported"))?;
+		let bytes = self
+			.request_limited(
+				Method::PATCH,
+				"/users/@me/settings-proto/2",
+				Some(serde_json::json!({"settings":patch,"required_data_version":current.version})),
+				MAX_RESPONSE,
+			)
+			.await?;
+		let saved = gif_favorites::decode_response(&bytes)
+			.ok()
+			.filter(|saved| {
+				saved.version > current.version
+					&& saved.favorite_sounds().contains(&sound) == favorite
+					&& current.sounds_unchanged_except(saved, sound)
+			})
+			.ok_or(Failure::ProtocolAt("sound-favorites-sync-unconfirmed"))?;
+		Ok(ranking(&saved))
+	}
 	/// Adds batched uses to the account's emoji rankings against a fresh read, rewriting only
 	/// the used entries. The caller never retries a failed or unconfirmed save.
 	pub async fn emoji_frecency(&self, uses: Vec<EmojiUse>) -> Result<Ranking, Failure> {

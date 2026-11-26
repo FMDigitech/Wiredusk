@@ -4645,6 +4645,11 @@ impl Desktop {
 					request,
 					result: Ok(self.state.emoji_frecency.ranking.clone()),
 				},
+				// The star already changed locally; the offline fixture keeps it.
+				Command::SoundFavorite { request, .. } => Event::SoundFavorite {
+					request,
+					result: Ok(self.state.emoji_frecency.ranking.clone()),
+				},
 				Command::CreateGuild { sequence, .. } => Event::GuildCreated {
 					sequence,
 					result: Err(Failure::ProtocolAt("Server creation unavailable offline")),
@@ -5795,6 +5800,7 @@ impl Desktop {
 			}
 			self.state.interrupt_gif_favorites();
 			self.state.interrupt_emoji_frecency();
+			self.state.interrupt_sound_favorite();
 			self.connection = None;
 			self.pending_save = None;
 			self.pending_account_save = None;

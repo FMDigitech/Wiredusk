@@ -1684,6 +1684,14 @@ impl DiscordApi {
 				request,
 				result: self.emoji_frecency(uses).await,
 			},
+			Command::SoundFavorite {
+				request,
+				sound,
+				favorite,
+			} => Event::SoundFavorite {
+				request,
+				result: self.sound_favorite(sound, favorite).await,
+			},
 			Command::MarkRead {
 				channel,
 				message,

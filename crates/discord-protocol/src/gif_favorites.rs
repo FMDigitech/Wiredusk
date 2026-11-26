@@ -182,28 +182,26 @@ impl Decoded {
 	/// `FavoriteSoundboardSounds.sound_ids` (1), read as fixed64 (assumed), packed or varint.
 	/// Unreadable data yields no favorites instead of failing the whole settings read.
 	pub fn favorite_sounds(&self) -> Vec<model::Id> {
-		let Some(Ok(entries)) = self.sounds.as_deref().map(fields) else {
+		let Some(Ok(all)) = self.sounds.as_deref().map(sound_ids) else {
 			return Vec::new();
 		};
 		let mut ids = Vec::new();
-		let mut push = |id: u64| {
-			let id = model::Id(id);
+		for id in all.into_iter().map(model::Id) {
 			if id.0 != 0 && ids.len() < MAX_FAVORITE_SOUNDS && !ids.contains(&id) {
 				ids.push(id);
 			}
-		};
-		for field in entries.iter().filter(|field| field.number == 1) {
-			if let Ok(id) = field.fixed64().or_else(|_| field.integer()) {
-				push(id);
-			} else if let Ok(packed) = field.message()
-				&& packed.len() % 8 == 0
-			{
-				for chunk in packed.as_chunks::<8>().0 {
-					push(u64::from_le_bytes(*chunk));
-				}
-			}
 		}
 		ids
+	}
+	/// Whether `saved` holds the same favorite sounds as `self`, apart from `sound`.
+	pub fn sounds_unchanged_except(&self, saved: &Self, sound: model::Id) -> bool {
+		let others = |decoded: &Self| {
+			let mut ids = decoded.favorite_sounds();
+			ids.retain(|id| *id != sound);
+			ids.sort_unstable();
+			ids
+		};
+		others(self) == others(saved)
 	}
 	/// Only a bounded native projection is retained by the client. Unsupported records survive saves.
 	pub fn favorites(&self) -> Result<Vec<Gif>, DecodeError> {
@@ -300,6 +298,69 @@ impl Decoded {
 		}
 		Ok(retained(self, url)? == retained(saved, url)?)
 	}
+}
+
+/// Every sound id of a `FavoriteSoundboardSounds` subtree, in order; an entry that is none of
+/// fixed64, packed fixed64 or varint makes the whole list unreadable.
+fn sound_ids(subtree: &[u8]) -> Result<Vec<u64>, DecodeError> {
+	let mut ids = Vec::new();
+	for field in fields(subtree)?.iter().filter(|field| field.number == 1) {
+		if let Ok(id) = field.fixed64().or_else(|_| field.integer()) {
+			ids.push(id);
+		} else {
+			let packed = field.message()?;
+			if packed.len() % 8 != 0 {
+				return Err(DecodeError);
+			}
+			ids.extend(
+				packed
+					.as_chunks::<8>()
+					.0
+					.iter()
+					.map(|chunk| u64::from_le_bytes(*chunk)),
+			);
+		}
+		if ids.len() > MAX_ENTRIES {
+			return Err(DecodeError);
+		}
+	}
+	Ok(ids)
+}
+
+/// Adds `sound` to the end of the favorite sounds or removes it, against a fresh, complete read.
+/// The ids are written back as one packed fixed64 list (proto3's default for the assumed
+/// `repeated fixed64`); every other field of the subtree is kept byte for byte.
+pub fn encode_sound_favorite(
+	current: &Decoded,
+	sound: model::Id,
+	favorite: bool,
+) -> Result<String, DecodeError> {
+	let subtree = current.sounds.as_deref().ok_or(DecodeError)?;
+	if sound.0 == 0 {
+		return Err(DecodeError);
+	}
+	let mut ids = sound_ids(subtree)?;
+	ids.retain(|id| *id != sound.0);
+	if favorite {
+		if ids.len() >= MAX_ENTRIES {
+			return Err(DecodeError);
+		}
+		ids.push(sound.0);
+	}
+	let mut rewritten = Vec::with_capacity(subtree.len() + 8);
+	let packed: Vec<u8> = ids.iter().flat_map(|id| id.to_le_bytes()).collect();
+	if !packed.is_empty() {
+		message(1, &packed, &mut rewritten);
+	}
+	for field in fields(subtree)?.iter().filter(|field| field.number != 1) {
+		rewritten.extend_from_slice(field.raw);
+	}
+	if rewritten.len() > MAX_SUBTREE {
+		return Err(DecodeError);
+	}
+	let mut patch = Vec::new();
+	message(8, &rewritten, &mut patch);
+	Ok(STANDARD.encode(patch))
 }
 
 /// Stable per URL, so the local fallback never collapses two favorites onto one row.
@@ -430,6 +491,40 @@ mod tests {
 		let decoded = settings(&repeated);
 		assert!(decoded.favorite_sounds().is_empty());
 		assert!(decoded.favorites().unwrap().is_empty());
+		// Nothing unreadable is ever rewritten.
+		assert!(encode_sound_favorite(&settings(&broken), model::Id(5), true).is_err());
+	}
+	#[test]
+	fn a_sound_favorite_change_keeps_order_and_every_other_field() {
+		let decode = |wire: &[u8]| {
+			let bytes = serde_json::json!({"settings":STANDARD.encode(wire)}).to_string();
+			decode_response(bytes.as_bytes()).unwrap()
+		};
+		let mut favorites = Vec::new();
+		for id in [42u64, 7] {
+			crate::guild_folders::fixed64_field(1, id, &mut favorites);
+		}
+		message(5, b"future favorite field", &mut favorites);
+		let mut wire = Vec::new();
+		message(8, &favorites, &mut wire);
+		let current = decode(&wire);
+		let added = encode_sound_favorite(&current, model::Id(9), true).unwrap();
+		let added = decode(&STANDARD.decode(added).unwrap());
+		assert_eq!(added.favorite_sounds(), [42, 7, 9].map(model::Id));
+		assert!(current.sounds_unchanged_except(&added, model::Id(9)));
+		let kept = |decoded: &Decoded| {
+			fields(decoded.sounds.as_deref().unwrap())
+				.unwrap()
+				.iter()
+				.filter(|field| field.number == 5)
+				.map(|field| field.raw.to_vec())
+				.collect::<Vec<_>>()
+		};
+		assert_eq!(kept(&added), kept(&current));
+		let removed = encode_sound_favorite(&added, model::Id(42), false).unwrap();
+		let removed = decode(&STANDARD.decode(removed).unwrap());
+		assert_eq!(removed.favorite_sounds(), [7, 9].map(model::Id));
+		assert!(!added.sounds_unchanged_except(&removed, model::Id(9)));
 	}
 	fn catalog(count: usize) -> Decoded {
 		let mut subtree = Vec::new();

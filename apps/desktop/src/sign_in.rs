@@ -47,6 +47,7 @@ impl Desktop {
 		self.messaging.close_settings();
 		self.state.interrupt_gif_favorites();
 		self.state.interrupt_emoji_frecency();
+		self.state.interrupt_sound_favorite();
 		self.state.interrupt_preloads();
 		self.connection = None;
 		if let Some(worker) = self.avatars.take() {

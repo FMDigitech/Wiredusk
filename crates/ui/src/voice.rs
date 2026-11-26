@@ -3149,6 +3149,7 @@ impl MessagingUi {
 		}
 		// Any sound can be played again, or another started, at any moment.
 		let mut clicked = None;
+		let mut starred = None;
 		egui::ScrollArea::vertical()
 			.max_height(320.0)
 			.auto_shrink([false, true])
@@ -3175,25 +3176,75 @@ impl MessagingUi {
 								}
 								_ => sound.name.clone(),
 							};
-							let response = ui
-								.add_enabled(
-									blocked.is_none(),
-									egui::Button::new(
-										egui::RichText::new(label.as_str()).size(13.0),
+							// The sound and its star wrap together; a sound that cannot play
+							// here can still be starred.
+							ui.horizontal(|ui| {
+								ui.spacing_mut().item_spacing.x = 1.0;
+								let response = ui
+									.add_enabled(
+										blocked.is_none(),
+										egui::Button::new(
+											egui::RichText::new(label.as_str()).size(13.0),
+										)
+										.fill(colors.hover)
+										.corner_radius(8),
 									)
-									.fill(colors.hover)
-									.corner_radius(8),
-								)
-								.on_disabled_hover_text(blocked.unwrap_or_default());
-							if response.clicked() {
-								clicked = Some(sound.clone());
-							}
+									.on_disabled_hover_text(blocked.unwrap_or_default());
+								if response.clicked() {
+									clicked = Some(sound.clone());
+								}
+								let favorite = state.is_favorite_sound(sound.id);
+								let (rect, star) = ui.allocate_exact_size(
+									egui::vec2(20.0, response.rect.height()),
+									egui::Sense::click(),
+								);
+								if star.hovered() {
+									ui.painter().rect_filled(rect, 6, colors.hover);
+								}
+								let color = if favorite {
+									FAVORITE_STAR
+								} else if star.hovered() {
+									colors.text_strong
+								} else {
+									colors.muted.gamma_multiply(0.5)
+								};
+								crate::icons::paint(
+									ui.painter(),
+									crate::icons::Icon::Star,
+									egui::Rect::from_center_size(
+										rect.center(),
+										egui::vec2(14.0, 14.0),
+									),
+									color,
+								);
+								let label = if favorite {
+									"Remove from favorites"
+								} else {
+									"Add to favorites"
+								};
+								star.widget_info(|| {
+									egui::WidgetInfo::selected(
+										egui::Role::Button,
+										true,
+										favorite,
+										label,
+									)
+								});
+								if star.on_hover_text(label).clicked() {
+									starred = Some(sound.clone());
+								}
+							});
 						}
 					});
 				}
 			});
 		if let Some(sound) = clicked
 			&& let Some(command) = state.send_soundboard_sound(channel, &sound)
+		{
+			commands.push(command);
+		}
+		if let Some(sound) = starred
+			&& let Some(command) = state.toggle_sound_favorite(&sound)
 		{
 			commands.push(command);
 		}
@@ -4909,6 +4960,8 @@ fn card_action(
 
 /// Discord's call stage is black in every appearance; pills and tiles sit on it in fixed greys.
 const STAGE_FILL: egui::Color32 = egui::Color32::BLACK;
+/// A starred soundboard sound, the warm yellow Discord uses for favorites.
+const FAVORITE_STAR: egui::Color32 = egui::Color32::from_rgb(0xf0, 0xb2, 0x32);
 const TILE_FILL: egui::Color32 = egui::Color32::from_rgb(0x2b, 0x2d, 0x31);
 const PILL_FILL: egui::Color32 = egui::Color32::from_rgb(0x1e, 0x1f, 0x22);
 const STAGE_TEXT: egui::Color32 = egui::Color32::from_rgb(0xdb, 0xde, 0xe1);

@@ -230,6 +230,12 @@ pub enum Command {
 		request: u64,
 		uses: Vec<emoji_frecency::EmojiUse>,
 	},
+	/// Adds or removes one favorite soundboard sound in the same settings (unofficial).
+	SoundFavorite {
+		request: u64,
+		sound: Id,
+		favorite: bool,
+	},
 	MarkRead {
 		channel: Id,
 		message: Id,
@@ -591,6 +597,10 @@ pub enum Event {
 		frequent_emoji: emoji_frecency::Ranking,
 	},
 	EmojiFrecency {
+		request: u64,
+		result: Result<emoji_frecency::Ranking, auth::Failure>,
+	},
+	SoundFavorite {
 		request: u64,
 		result: Result<emoji_frecency::Ranking, auth::Failure>,
 	},
@@ -2447,6 +2457,10 @@ impl State {
 			self.apply_emoji_frecency(request, Err(auth::Failure::Capacity));
 			return;
 		}
+		if let Command::SoundFavorite { request, .. } = command {
+			self.apply_sound_favorite(request, Err(auth::Failure::Capacity));
+			return;
+		}
 		if let Command::Edit {
 			channel,
 			message,
@@ -3142,6 +3156,10 @@ impl State {
 			}
 			Event::EmojiFrecency { request, result } => {
 				self.apply_emoji_frecency(request, result);
+				Ok(())
+			}
+			Event::SoundFavorite { request, result } => {
+				self.apply_sound_favorite(request, result);
 				Ok(())
 			}
 			Event::ReadState(event) => self.apply_read_state(event),
@@ -4692,6 +4710,10 @@ impl Event {
 					}) + frequent_emoji.bytes()
 				}
 				Self::EmojiFrecency {
+					result: Ok(ranking),
+					..
+				}
+				| Self::SoundFavorite {
 					result: Ok(ranking),
 					..
 				} => ranking.bytes(),

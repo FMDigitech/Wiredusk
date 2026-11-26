@@ -246,7 +246,11 @@ impl State {
 		self.gifs.sync_error = None;
 	}
 	pub fn request_gif_favorites(&mut self) -> Option<Command> {
-		if !self.can_browse_gifs() || self.gifs.sync_pending.is_some() {
+		// A read during a sound favorite save could briefly restore the old list.
+		if !self.can_browse_gifs()
+			|| self.gifs.sync_pending.is_some()
+			|| self.sound_favorite_saving()
+		{
 			return None;
 		}
 		self.gifs.sync_attempted = true;
@@ -261,7 +265,7 @@ impl State {
 	/// One explicit star change, collected by the host after widgets have finished this frame.
 	/// Waits for an emoji frecency save, which writes the same versioned settings.
 	pub fn take_gif_favorites_command(&mut self) -> Option<Command> {
-		if self.emoji_frecency_saving() {
+		if self.emoji_frecency_saving() || self.sound_favorite_saving() {
 			return None;
 		}
 		self.gifs
