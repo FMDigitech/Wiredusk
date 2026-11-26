@@ -1309,6 +1309,15 @@ impl State {
 		fresh.reverse();
 		self.last_viewed_channels.splice(0..0, fresh);
 	}
+	/// The most recently viewed server that is still joined, including visits saved by an
+	/// earlier run once [`Self::seed_viewed_channels`] has restored them.
+	pub fn last_viewed_guild(&self) -> Option<Id> {
+		self.last_viewed_channels
+			.iter()
+			.rev()
+			.map(|(guild, _)| *guild)
+			.find(|guild| self.guild(*guild).is_some())
+	}
 	pub fn select_guild(&mut self, guild: Id) -> Option<Command> {
 		let channel = self.guild_target(guild)?;
 		self.select(channel)
@@ -5451,6 +5460,14 @@ mod tests {
 				Some(Id(20)),
 				"no accessible channel leaves the conversation intact"
 			);
+			// After a restart the saved visits pick the server to reopen, skipping a left one.
+			let mut restarted = State {
+				guilds: state.guilds.clone(),
+				..State::default()
+			};
+			assert_eq!(restarted.last_viewed_guild(), None);
+			restarted.seed_viewed_channels(&[(Id(1), Id(11)), (Id(2), Id(20)), (Id(77), Id(70))]);
+			assert_eq!(restarted.last_viewed_guild(), Some(Id(2)));
 			state.last_viewed_channels = (100..100 + MAX_VIEWED_SERVERS as u64)
 				.map(|id| (Id(id), Id(id)))
 				.collect();

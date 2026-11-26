@@ -232,6 +232,8 @@ impl MessagingUi {
 						let target = self
 							.posta_last_server
 							.filter(|id| state.guild(*id).is_some())
+							// After a restart the saved per-server visits remember the last one.
+							.or_else(|| state.last_viewed_guild())
 							.or_else(|| state.guilds.first().map(|guild| guild.id));
 						if let Some(guild) = target {
 							self.guild = Some(guild);
