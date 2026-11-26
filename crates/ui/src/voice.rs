@@ -3087,9 +3087,12 @@ impl MessagingUi {
 		egui::Popup::menu(trigger)
 			.open_bool(&mut open)
 			.style(|_: &mut egui::Style| {})
-			.width(300.0)
+			.width(SOUNDBOARD_WIDTH)
 			.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-			.show(|ui| Self::soundboard_content(ui, state, channel, commands));
+			.show(|ui| {
+				ui.set_width(SOUNDBOARD_WIDTH);
+				Self::soundboard_content(ui, state, channel, commands);
+			});
 		trigger.ctx.data_mut(|data| data.insert_temp(id, open));
 	}
 
@@ -3147,13 +3150,26 @@ impl MessagingUi {
 					.filter(|(_, sounds)| !sounds.is_empty()),
 			);
 		}
-		// Any sound can be played again, or another started, at any moment.
+		// Any sound can be played again, or another started, at any moment. The one clicked last
+		// flashes briefly so the press is visible.
+		let flash_id = egui::Id::unique("soundboard-flash");
+		let now = ui.input(|input| input.time);
+		let flash = ui
+			.ctx()
+			.data(|data| data.get_temp::<(Id, f64)>(flash_id))
+			.filter(|(_, at)| now - at < SOUND_FLASH)
+			.map(|(id, _)| id);
+		if flash.is_some() {
+			ui.ctx()
+				.request_repaint_after(std::time::Duration::from_millis(50));
+		}
 		let mut clicked = None;
 		let mut starred = None;
 		egui::ScrollArea::vertical()
 			.max_height(320.0)
 			.auto_shrink([false, true])
 			.show(ui, |ui| {
+				ui.spacing_mut().item_spacing.y = SOUND_GAP;
 				for (title, sounds) in sections {
 					ui.add_space(6.0);
 					ui.label(design::medium(ui, &title, 12.0).color(colors.muted));
@@ -3166,82 +3182,30 @@ impl MessagingUi {
 						ui.label(egui::RichText::new(empty).size(12.0).color(colors.muted));
 						continue;
 					}
-					ui.horizontal_wrapped(|ui| {
-						ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-						for sound in sounds {
-							let blocked = reason.or_else(|| state.sound_blocked(channel, sound));
-							let label = match &sound.emoji {
-								Some(model::soundboard::Emoji::Unicode(emoji)) => {
-									format!("{emoji} {}", sound.name)
-								}
-								_ => sound.name.clone(),
-							};
-							// The sound and its star wrap together; a sound that cannot play
-							// here can still be starred.
-							ui.horizontal(|ui| {
-								ui.spacing_mut().item_spacing.x = 1.0;
-								let response = ui
-									.add_enabled(
-										blocked.is_none(),
-										egui::Button::new(
-											egui::RichText::new(label.as_str()).size(13.0),
-										)
-										.fill(colors.hover)
-										.corner_radius(8),
-									)
-									.on_disabled_hover_text(blocked.unwrap_or_default());
-								if response.clicked() {
-									clicked = Some(sound.clone());
-								}
+					// Four fixed-width cells per row keep every sound reachable.
+					for row in sounds.chunks(SOUND_COLUMNS) {
+						ui.horizontal(|ui| {
+							ui.spacing_mut().item_spacing.x = SOUND_GAP;
+							for sound in row {
+								let blocked =
+									reason.or_else(|| state.sound_blocked(channel, sound));
 								let favorite = state.is_favorite_sound(sound.id);
-								let (rect, star) = ui.allocate_exact_size(
-									egui::vec2(20.0, response.rect.height()),
-									egui::Sense::click(),
-								);
-								if star.hovered() {
-									ui.painter().rect_filled(rect, 6, colors.hover);
+								match sound_cell(ui, sound, blocked, favorite, flash) {
+									Some(SoundClick::Play) => clicked = Some(sound.clone()),
+									Some(SoundClick::Star) => starred = Some(sound.clone()),
+									None => {}
 								}
-								let color = if favorite {
-									FAVORITE_STAR
-								} else if star.hovered() {
-									colors.text_strong
-								} else {
-									colors.muted.gamma_multiply(0.5)
-								};
-								crate::icons::paint(
-									ui.painter(),
-									crate::icons::Icon::Star,
-									egui::Rect::from_center_size(
-										rect.center(),
-										egui::vec2(14.0, 14.0),
-									),
-									color,
-								);
-								let label = if favorite {
-									"Remove from favorites"
-								} else {
-									"Add to favorites"
-								};
-								star.widget_info(|| {
-									egui::WidgetInfo::selected(
-										egui::Role::Button,
-										true,
-										favorite,
-										label,
-									)
-								});
-								if star.on_hover_text(label).clicked() {
-									starred = Some(sound.clone());
-								}
-							});
-						}
-					});
+							}
+						});
+					}
 				}
 			});
-		if let Some(sound) = clicked
-			&& let Some(command) = state.send_soundboard_sound(channel, &sound)
-		{
-			commands.push(command);
+		if let Some(sound) = clicked {
+			ui.ctx()
+				.data_mut(|data| data.insert_temp(flash_id, (sound.id, now)));
+			if let Some(command) = state.send_soundboard_sound(channel, &sound) {
+				commands.push(command);
+			}
 		}
 		if let Some(sound) = starred
 			&& let Some(command) = state.toggle_sound_favorite(&sound)
@@ -4962,6 +4926,95 @@ fn card_action(
 const STAGE_FILL: egui::Color32 = egui::Color32::BLACK;
 /// A starred soundboard sound, the warm yellow Discord uses for favorites.
 const FAVORITE_STAR: egui::Color32 = egui::Color32::from_rgb(0xf0, 0xb2, 0x32);
+const SOUND_COLUMNS: usize = 4;
+const SOUND_GAP: f32 = 6.0;
+const SOUND_CELL: egui::Vec2 = egui::vec2(140.0, 30.0);
+const SOUNDBOARD_WIDTH: f32 = SOUND_COLUMNS as f32 * SOUND_CELL.x + 3.0 * SOUND_GAP + 12.0;
+/// Seconds a played sound's cell stays highlighted.
+const SOUND_FLASH: f64 = 0.35;
+
+enum SoundClick {
+	Play,
+	Star,
+}
+
+/// One soundboard cell: the sound's emoji and name, cut to fit, with its star on the right.
+/// A blocked sound can still be starred, and shows why it cannot play on hover.
+fn sound_cell(
+	ui: &mut egui::Ui,
+	sound: &model::soundboard::Sound,
+	blocked: Option<&'static str>,
+	favorite: bool,
+	flash: Option<Id>,
+) -> Option<SoundClick> {
+	let colors = design::palette(ui);
+	let (rect, response) = ui.allocate_exact_size(SOUND_CELL, egui::Sense::click());
+	let star_rect = egui::Rect::from_min_max(
+		egui::pos2(rect.right() - 24.0, rect.top()),
+		rect.right_bottom(),
+	);
+	let star = ui.interact(star_rect, response.id.with("star"), egui::Sense::click());
+	let playable = blocked.is_none();
+	let pressed = playable && response.is_pointer_button_down_on() && !star.hovered();
+	let fill = if flash == Some(sound.id) || pressed {
+		colors.accent
+	} else if playable && response.hovered() && !star.hovered() {
+		colors.selected
+	} else {
+		colors.hover
+	};
+	let text_color = if fill == colors.accent {
+		colors.accent_text
+	} else if playable {
+		colors.text
+	} else {
+		colors.muted
+	};
+	let painter = ui.painter();
+	painter.rect_filled(rect, 8, fill);
+	let label = match &sound.emoji {
+		Some(model::soundboard::Emoji::Unicode(emoji)) => format!("{emoji} {}", sound.name),
+		_ => sound.name.clone(),
+	};
+	let text_width = star_rect.left() - rect.left() - 10.0;
+	let mut job = egui::text::LayoutJob::single_section(
+		label,
+		egui::TextFormat::simple(egui::FontId::proportional(13.0), text_color),
+	);
+	job.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
+	let galley = painter.layout_job(job);
+	let text_pos = egui::pos2(rect.left() + 8.0, rect.center().y - galley.size().y / 2.0);
+	painter.galley(text_pos, galley, text_color);
+	if star.hovered() {
+		painter.rect_filled(star_rect.shrink(3.0), 6, colors.raised);
+	}
+	let star_color = if favorite {
+		FAVORITE_STAR
+	} else if star.hovered() {
+		colors.text_strong
+	} else {
+		colors.muted.gamma_multiply(0.5)
+	};
+	crate::icons::paint(
+		painter,
+		crate::icons::Icon::Star,
+		egui::Rect::from_center_size(star_rect.center(), egui::vec2(14.0, 14.0)),
+		star_color,
+	);
+	let star_label = if favorite {
+		"Remove from favorites"
+	} else {
+		"Add to favorites"
+	};
+	star.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, favorite, star_label));
+	response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, playable, &sound.name));
+	if star.on_hover_text(star_label).clicked() {
+		return Some(SoundClick::Star);
+	}
+	// The full name, or why this sound cannot play here.
+	let response = response.on_hover_text(blocked.unwrap_or(&sound.name));
+	(playable && response.clicked()).then_some(SoundClick::Play)
+}
 const TILE_FILL: egui::Color32 = egui::Color32::from_rgb(0x2b, 0x2d, 0x31);
 const PILL_FILL: egui::Color32 = egui::Color32::from_rgb(0x1e, 0x1f, 0x22);
 const STAGE_TEXT: egui::Color32 = egui::Color32::from_rgb(0xdb, 0xde, 0xe1);
