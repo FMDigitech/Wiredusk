@@ -5083,3 +5083,7 @@ group-add-title = Přidat přátele do soukromé konverzace
 group-add-subtitle = Vyberte přítele, kterého chcete přidat do této skupiny.
 group-add-full = Tato skupina dosáhla limitu 10 osob.
 group-add-confirm = Přidat přítele
+group-create-subtitle = Vyberte přátele a založte s touto osobou skupinu.
+group-create-call-subtitle = Vyberte přátele k přidání. Hovor se přesune do nové skupiny a prozvoní všechny.
+group-create-confirm = Vytvořit skupinu
+group-create-friends-only = Do skupiny lze přidat jen přátele.

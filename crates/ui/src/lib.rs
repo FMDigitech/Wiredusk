@@ -529,6 +529,8 @@ pub struct MessagingUi {
 	pub voice_available: bool,
 	pub voice_switch_ready: bool,
 	voice_switch: Option<voice::CallSwitch>,
+	/// A private call waiting to move into the group created from its direct message.
+	group_call: Option<new_message::GroupCall>,
 	pub screen: screen::ScreenUi,
 	pub voice_camera_available: bool,
 	pub voice_camera_status: &'static str,
@@ -3268,6 +3270,37 @@ impl MessagingUi {
 						self.new_message.open_for_group(state, c.id);
 					}
 				}
+				// A direct message grows into a group with its recipient, as in Discord; during
+				// a call, the call moves into that group.
+				if let Some(c) = channel
+					.as_ref()
+					.filter(|c| c.guild.is_none() && c.kind == 1 && c.recipients.len() == 1)
+				{
+					let friend = new_message::dm_friend(state, c.id).is_some();
+					let available = friend
+						&& (state.demo || state.gateway_connected)
+						&& !state.user_action_pending();
+					let button = ui
+						.add_enabled_ui(available, |ui| {
+							icons::button(
+								ui,
+								icons::Icon::AddPeople,
+								32.0,
+								&crate::i18n::translate("group-add-title"),
+							)
+						})
+						.inner;
+					if !friend {
+						button
+							.clone()
+							.on_disabled_hover_text(crate::i18n::translate(
+								"group-create-friends-only",
+							));
+					}
+					if button.clicked() {
+						self.new_message.open_for_dm(state, c.id);
+					}
+				}
 				if state.selected.is_some() && !selected_voice {
 					if self.search.open && !self.search.pins() {
 						ui.allocate_ui_with_layout(
@@ -5695,6 +5728,7 @@ impl MessagingUi {
 		if let Some(command) = state.select_created_group() {
 			commands.push(command);
 		}
+		self.advance_group_call(state, &mut commands);
 		self.finish_user_direct(state, direct_origin, &mut commands);
 		self.finish_slash_direct(state);
 		if let Some(target) = self.switcher.show(&ctx, state, &mut self.avatars) {
@@ -6827,8 +6861,12 @@ impl MessagingUi {
 			self.thread_create.open(channel, None, String::new());
 		}
 		self.thread_create.show(&ctx, state, &mut commands);
-		self.new_message
-			.show(&ctx, state, &mut self.avatars, &mut commands);
+		if let Some(moving) = self
+			.new_message
+			.show(&ctx, state, &mut self.avatars, &mut commands)
+		{
+			self.group_call = Some(moving);
+		}
 		self.attachment_viewer(&ctx, state);
 		self.screen.show(&ctx, state);
 		if let Some(id) = self.timeline.channel_reference_load.take()

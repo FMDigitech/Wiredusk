@@ -4965,3 +4965,7 @@ group-add-title = Добавить друзей в ЛС
 group-add-subtitle = Выберите друга, которого нужно добавить в эту группу.
 group-add-full = Эта группа достигла лимита в 10 человек.
 group-add-confirm = Добавить друга
+group-create-subtitle = Выберите друзей, чтобы создать группу с этим человеком.
+group-create-call-subtitle = Выберите друзей для добавления. Звонок перейдёт в новую группу и позвонит всем.
+group-create-confirm = Создать группу
+group-create-friends-only = В группу можно добавить только друзей.

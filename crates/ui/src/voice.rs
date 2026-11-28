@@ -2335,6 +2335,62 @@ impl MessagingUi {
 		Ok(())
 	}
 
+	/// Moves a private call into the group made from its direct message once that group is on
+	/// screen: the call is left and the group's call starts ringing everyone, through the same
+	/// confirmed switch as any other. A failed creation or another navigation drops the move.
+	pub(super) fn advance_group_call(&mut self, state: &mut State, commands: &mut Vec<Command>) {
+		let Some(moving) = &self.group_call else {
+			return;
+		};
+		if state
+			.voice
+			.active
+			.as_ref()
+			.map(|call| (call.channel, call.request))
+			!= Some(moving.from)
+		{
+			self.group_call = None;
+			return;
+		}
+		let group = state.selected.filter(|id| {
+			state.channel(*id).is_some_and(|channel| {
+				channel.guild.is_none()
+					&& channel.kind == 3
+					&& channel.recipients.len() == moving.people.len()
+					&& moving
+						.people
+						.iter()
+						.all(|user| channel.recipients.iter().any(|entry| entry.id == *user))
+			})
+		});
+		let Some(group) = group else {
+			if !state.user_action_pending() {
+				self.group_call = None;
+			}
+			return;
+		};
+		let moving = self.group_call.take().expect("pending group call");
+		if let Some(reason) = self.call_unavailable(state, group) {
+			self.toasts.push(crate::design::Level::Error, reason);
+			return;
+		}
+		if self.voice_switch.is_some() {
+			return;
+		}
+		if let Some(command) = state.leave_call() {
+			self.voice_switch = Some(CallSwitch {
+				from: moving.from,
+				channel: group,
+				ring: true,
+				generation: state.generation,
+				confirmed_at: Some(std::time::Instant::now()),
+				audio: None,
+				open: None,
+			});
+			commands.push(command);
+		}
+	}
+
 	/// A profile's Join: a non-ringing join that opens the channel once it starts. When another
 	/// call must be left first, the channel opens only after that switch is confirmed, so
 	/// "Stay in call" leaves the user where they were. A refused join says why and goes nowhere.
@@ -6616,6 +6672,66 @@ mod tests {
 			})]
 		));
 		assert!(inactive_recipient(&state, Id(22), Id(2)));
+	}
+
+	#[test]
+	fn a_dm_call_moves_into_the_group_made_from_it_and_rings_everyone() {
+		let mut state = test_support::existing_call_demo_state();
+		state.demo = false;
+		state.gateway_connected = true;
+		assert!(state.start_call(Id(22), false).is_some());
+		let call = state.voice.active.as_mut().unwrap();
+		// Synthetic confirmed media phase; this test never starts a transport/device.
+		call.phase = Phase::Connected;
+		let from = (call.channel, call.request);
+		let peer = state.channel(Id(22)).unwrap().recipients[0].clone();
+		let mut friend = peer.clone();
+		friend.id = Id(77);
+		let people = vec![peer.id, friend.id];
+		let mut view = MessagingUi {
+			voice_available: true,
+			voice_switch_ready: true,
+			..Default::default()
+		};
+		let mut commands = vec![];
+		// No group on screen and no creation pending: the creation failed, the call stays.
+		view.group_call = Some(crate::new_message::GroupCall {
+			from,
+			people: people.clone(),
+		});
+		view.advance_group_call(&mut state, &mut commands);
+		assert!(view.group_call.is_none() && commands.is_empty());
+		assert_eq!(state.voice.active.as_ref().unwrap().channel, Id(22));
+		let mut group = state.channel(Id(22)).unwrap().clone();
+		group.id = Id(90);
+		group.kind = 3;
+		group.recipients = vec![peer, friend];
+		state.channels.push(group);
+		state.invalidate_navigation();
+		state.selected = Some(Id(90));
+		view.group_call = Some(crate::new_message::GroupCall { from, people });
+		view.advance_group_call(&mut state, &mut commands);
+		assert!(matches!(
+			commands.as_slice(),
+			[Command::Voice(client_core::voice::Command::Leave {
+				channel: Id(22),
+				..
+			})]
+		));
+		commands.clear();
+		state.apply_voice(client_core::voice::Event::Departed {
+			channel: from.0,
+			request: from.1,
+		});
+		view.show_call_switch(&egui::Context::default(), &mut state, &mut commands);
+		assert!(matches!(
+			commands.as_slice(),
+			[Command::Voice(client_core::voice::Command::Join {
+				channel: Id(90),
+				ring: true,
+				..
+			})]
+		));
 	}
 
 	#[test]

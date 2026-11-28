@@ -4955,3 +4955,7 @@ group-add-title = Adicionar amigos à DM
 group-add-subtitle = Escolha um amigo para adicionar a este grupo.
 group-add-full = Este grupo atingiu o limite de 10 pessoas.
 group-add-confirm = Adicionar amigo
+group-create-subtitle = Escolha amigos para criar um grupo com esta pessoa.
+group-create-call-subtitle = Escolha amigos para adicionar. A chamada passa para o novo grupo e toca para todos.
+group-create-confirm = Criar grupo
+group-create-friends-only = Somente amigos podem ser adicionados a um grupo.

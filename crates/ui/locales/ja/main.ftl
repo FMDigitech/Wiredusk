@@ -4938,3 +4938,7 @@ group-add-title = DMに友達を追加
 group-add-subtitle = このグループに追加する友達を選んでください。
 group-add-full = このグループは上限の10人に達しています。
 group-add-confirm = 友達を追加
+group-create-subtitle = この人とグループを作る友達を選んでください。
+group-create-call-subtitle = 追加する友達を選んでください。通話は新しいグループに移り、全員を呼び出します。
+group-create-confirm = グループを作成
+group-create-friends-only = グループに追加できるのはフレンドだけです。

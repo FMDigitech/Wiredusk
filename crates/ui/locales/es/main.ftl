@@ -4958,3 +4958,7 @@ group-add-title = Agregar amigos al MD
 group-add-subtitle = Elige un amigo para agregarlo a este grupo.
 group-add-full = Este grupo ha alcanzado el límite de 10 personas.
 group-add-confirm = Agregar amigo
+group-create-subtitle = Elige amigos para crear un grupo con esta persona.
+group-create-call-subtitle = Elige amigos para agregar. La llamada pasa al nuevo grupo y suena para todos.
+group-create-confirm = Crear grupo
+group-create-friends-only = Solo se pueden agregar amigos a un grupo.

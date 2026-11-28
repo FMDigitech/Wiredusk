@@ -5243,3 +5243,7 @@ group-add-title = DM에 친구 추가
 group-add-subtitle = 이 그룹에 추가할 친구를 선택하세요.
 group-add-full = 이 그룹은 최대 인원인 10명에 도달했습니다.
 group-add-confirm = 친구 추가
+group-create-subtitle = 이 사람과 그룹을 만들 친구를 선택하세요.
+group-create-call-subtitle = 추가할 친구를 선택하세요. 통화가 새 그룹으로 옮겨지고 모두에게 전화가 갑니다.
+group-create-confirm = 그룹 만들기
+group-create-friends-only = 친구만 그룹에 추가할 수 있습니다.

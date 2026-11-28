@@ -5279,3 +5279,7 @@ group-add-title = Thêm bạn vào tin nhắn trực tiếp
 group-add-subtitle = Chọn một người bạn để thêm vào nhóm này.
 group-add-full = Nhóm này đã đạt giới hạn 10 người.
 group-add-confirm = Thêm bạn
+group-create-subtitle = Chọn bạn bè để tạo nhóm với người này.
+group-create-call-subtitle = Chọn bạn bè để thêm. Cuộc gọi chuyển sang nhóm mới và đổ chuông cho mọi người.
+group-create-confirm = Tạo nhóm
+group-create-friends-only = Chỉ có thể thêm bạn bè vào nhóm.

@@ -4941,3 +4941,7 @@ group-add-title = DM'e arkadaş ekle
 group-add-subtitle = Bu gruba eklemek için bir arkadaş seç.
 group-add-full = Bu grup 10 kişilik sınıra ulaştı.
 group-add-confirm = Arkadaş Ekle
+group-create-subtitle = Bu kişiyle bir grup başlatmak için arkadaş seç.
+group-create-call-subtitle = Eklenecek arkadaşları seç. Arama yeni gruba taşınır ve herkesi arar.
+group-create-confirm = Grup Oluştur
+group-create-friends-only = Bir gruba yalnızca arkadaşlar eklenebilir.

@@ -69,6 +69,9 @@ pub(super) struct Calls {
 	superseded: Option<(Id, u64, Option<Id>)>,
 	stream: Option<StreamAttempt>,
 	watch: Option<WatchAttempt>,
+	/// The stream key this device last stopped watching. Discord answers a viewer's leave with
+	/// a `STREAM_DELETE` for that key, which must not end the streamer's share for this device.
+	left_view: Option<String>,
 	// Optional metadata, retained until READY_SUPPLEMENTAL or reset within the roster budget.
 	// Overflow leaves participants using the existing user-ID fallback.
 	pub(super) users: BTreeMap<Id, User>,
@@ -101,6 +104,7 @@ impl Calls {
 		self.superseded = None;
 		self.stream = None;
 		self.watch = None;
+		self.left_view = None;
 		self.users.clear();
 	}
 	pub(super) fn invalidate(&mut self, channel: Id) {
@@ -113,6 +117,7 @@ impl Calls {
 			self.session_confirmed = false;
 			self.stream = None;
 			self.watch = None;
+			self.left_view = None;
 			self.camera = false;
 		}
 	}
@@ -649,6 +654,7 @@ impl Calls {
 					|guild| format!("guild:{guild}:{channel}:{streamer}"),
 				);
 				let packet = json!({"op":20,"d":{"stream_key":key}});
+				self.left_view = None;
 				self.watch = Some(WatchAttempt {
 					channel,
 					request,
@@ -674,6 +680,7 @@ impl Calls {
 				}
 				// Viewers leave with the same opcode; later events for the key are ignored.
 				let key = self.watch.take().map(|watch| watch.key);
+				self.left_view.clone_from(&key);
 				Ok(Some(Frame::Text(
 					json!({"op":19,"d":{"stream_key":key}}).to_string().into(),
 				)))
@@ -831,8 +838,25 @@ impl Calls {
 		// watches it; private calls give no `self_stream` on their participants. A creation
 		// needs the joined call, while a deletion also clears the retained membership of a
 		// call this device already left.
+		// Discord confirms this device's own leave as a viewer with a deletion of that key;
+		// the share itself goes on, so only a deletion that names another reason ends it.
+		let own_leave = kind == "STREAM_DELETE"
+			&& self.left_view.as_deref() == Some(key.stream_key.as_str())
+			&& {
+				self.left_view = None;
+				decode::<stream::Deleted>(data).ok().is_none_or(|deleted| {
+					deleted
+						.reason
+						.as_deref()
+						.is_none_or(|r| r == "user_requested")
+				})
+			};
+		if kind == "STREAM_CREATE" && self.left_view.as_deref() == Some(key.stream_key.as_str()) {
+			self.left_view = None;
+		}
 		if let Some((guild, channel, user)) = key.target()
 			&& guild.is_none()
+			&& !own_leave
 			&& self.allowed.get(&channel) == Some(&None)
 			&& match kind {
 				"STREAM_CREATE" => self.active.is_some_and(|(active, _)| active == channel),
@@ -2978,6 +3002,44 @@ mod tests {
 			calls.dispatch(kind, data, Some(Id(1)), &emit).unwrap();
 			assert!(events.lock().unwrap().is_empty(), "{kind}");
 		}
+		// Stopping a view is confirmed by a deletion of the same key; the share stays live
+		// for this device so it can be watched again.
+		let watch = (Id(20), 7, 3);
+		calls
+			.stream_packet(
+				Command::WatchStream {
+					channel: watch.0,
+					request: watch.1,
+					stream_request: watch.2,
+					streamer: Id(2),
+				},
+				Some(Id(1)),
+			)
+			.unwrap()
+			.unwrap();
+		calls
+			.stream_packet(
+				Command::StopWatching {
+					channel: watch.0,
+					request: watch.1,
+					stream_request: watch.2,
+				},
+				Some(Id(1)),
+			)
+			.unwrap()
+			.unwrap();
+		calls
+			.dispatch(
+				"STREAM_DELETE",
+				br#"{"stream_key":"call:20:2","reason":"user_requested"}"#,
+				Some(Id(1)),
+				&emit,
+			)
+			.unwrap();
+		assert!(
+			events.lock().unwrap().is_empty(),
+			"own leave kept the share"
+		);
 		calls
 			.dispatch(
 				"STREAM_DELETE",

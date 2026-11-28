@@ -1,6 +1,7 @@
-//! One bounded friend picker for starting a conversation or adding to an existing group.
+//! One bounded friend picker for starting a conversation, adding to an existing group, or
+//! turning a direct message into a group with its recipient.
 use crate::{avatars::Avatars, design, dialog};
-use client_core::{Command, State, user_actions::MAX_GROUP_RECIPIENTS};
+use client_core::{Command, State, user_actions::MAX_GROUP_RECIPIENTS, voice::Phase};
 use model::Id;
 
 /// Friends listed at once; searching narrows the rest.
@@ -11,6 +12,8 @@ pub(crate) struct NewMessageUi {
 	open: bool,
 	generation: u64,
 	group: Option<Id>,
+	/// A direct message `(channel, recipient)` growing into a group: its recipient stays chosen.
+	dm: Option<(Id, Id)>,
 	submitted: Option<u64>,
 	error: Option<&'static str>,
 	queried_recipients: Vec<Id>,
@@ -20,6 +23,38 @@ pub(crate) struct NewMessageUi {
 	/// Friends for `queried`: the query, the friend view it was built for, and when.
 	queried: Option<(String, u64, f64)>,
 	matches: Vec<Id>,
+}
+
+/// A private call that moves into the group created from its direct message once that group
+/// is on screen: the call `(channel, request)` and the group's recipients.
+pub(crate) struct GroupCall {
+	pub from: (Id, u64),
+	pub people: Vec<Id>,
+}
+
+/// The joined, live call of `channel`, as `(channel, request)`.
+fn live_call(state: &State, channel: Id) -> Option<(Id, u64)> {
+	state
+		.voice
+		.active
+		.as_ref()
+		.filter(|call| {
+			call.channel == channel && matches!(call.phase, Phase::Connected | Phase::Waiting)
+		})
+		.map(|call| (call.channel, call.request))
+}
+
+/// The recipient of a one-to-one direct message when they are a friend who may join a group.
+pub(crate) fn dm_friend(state: &State, channel: Id) -> Option<Id> {
+	let channel = state.channel(channel)?;
+	let [peer] = channel.recipients.as_slice() else {
+		return None;
+	};
+	(channel.guild.is_none()
+		&& channel.kind == 1
+		&& !peer.webhook
+		&& state.friend(peer.id).is_some())
+	.then_some(peer.id)
 }
 
 /// The friends matching `query` by display name or handle, alphabetical and bounded.
@@ -65,6 +100,15 @@ impl NewMessageUi {
 		self.open(state);
 		self.group = Some(channel);
 	}
+	/// Opens the picker to make a group of a direct message's recipient and more friends.
+	pub fn open_for_dm(&mut self, state: &State, channel: Id) {
+		let Some(peer) = dm_friend(state, channel) else {
+			return;
+		};
+		self.open(state);
+		self.dm = Some((channel, peer));
+		self.selected = vec![peer];
+	}
 
 	pub fn show(
 		&mut self,
@@ -72,25 +116,35 @@ impl NewMessageUi {
 		state: &mut State,
 		avatars: &mut Avatars,
 		commands: &mut Vec<Command>,
-	) {
+	) -> Option<GroupCall> {
 		if !self.open {
-			return;
+			return None;
 		}
 		if self.generation != state.generation
 			|| self.group.is_some_and(|channel| {
 				state.selected != Some(channel) || !state.is_group_dm(channel)
-			}) {
+			}) || self.dm.is_some_and(|(channel, peer)| {
+			state.selected != Some(channel) || dm_friend(state, channel) != Some(peer)
+		}) {
 			*self = Self::default();
-			return;
+			return None;
 		}
 		let group = self.group;
+		let dm = self.dm;
 		if let Some(channel) = group
 			&& let Some(request) = self.submitted
 			&& let Some(success) = state.group_action_completed(channel, request)
 		{
 			if success {
+				// Added from a call, the new member is rung to join it at once.
+				if let (Some((_, request)), [user]) =
+					(live_call(state, channel), self.selected.as_slice())
+					&& let Some(command) = state.ring_recipient(channel, request, *user, false)
+				{
+					commands.push(command);
+				}
 				*self = Self::default();
-				return;
+				return None;
 			}
 			self.submitted = None;
 			self.error = state.group_action_status(channel);
@@ -108,13 +162,17 @@ impl NewMessageUi {
 		};
 		let full_group = group
 			.is_some_and(|channel| state.group_dm_slots(channel).is_none_or(|slots| slots == 0));
-		let title = if group.is_some() {
+		let title = if group.is_some() || dm.is_some() {
 			"group-add-title"
 		} else {
 			"new-message-title"
 		};
 		let subtitle = if group.is_some() {
 			"group-add-subtitle"
+		} else if dm.is_some_and(|(channel, _)| live_call(state, channel).is_some()) {
+			"group-create-call-subtitle"
+		} else if dm.is_some() {
+			"group-create-subtitle"
 		} else {
 			"new-message-subtitle"
 		};
@@ -133,7 +191,7 @@ impl NewMessageUi {
 					if std::mem::take(&mut self.focus) {
 						input.request_focus();
 					}
-					if group.is_none() {
+					if group.is_none() && dm.is_none() {
 						design::hint(ui, &crate::i18n::translate("new-message-hint"));
 					}
 					if full_group {
@@ -182,7 +240,10 @@ impl NewMessageUi {
 								};
 								let selected = self.selected.contains(&id);
 								let full = self.selected.len() >= MAX_GROUP_RECIPIENTS;
-								let enabled = !pending && !full_group && (selected || !full);
+								// The direct message's own recipient is always in its group.
+								let locked = dm.is_some_and(|(_, peer)| peer == id);
+								let enabled =
+									!pending && !full_group && !locked && (selected || !full);
 								let handle = state.friend_username(id).unwrap_or_default();
 								let response = ui
 									.push_id(id.0, |ui| {
@@ -216,11 +277,13 @@ impl NewMessageUi {
 						});
 				});
 				d.footer(|ui| {
-					let ready = !self.selected.is_empty()
+					let ready = self.selected.len() >= if dm.is_some() { 2 } else { 1 }
 						&& !full_group && !pending
 						&& (state.demo || state.gateway_connected);
 					let action = if group.is_some() {
 						"group-add-confirm"
+					} else if dm.is_some() {
+						"group-create-confirm"
 					} else {
 						"new-message-create"
 					};
@@ -238,7 +301,16 @@ impl NewMessageUi {
 						.clicked();
 				});
 			});
+		let mut moved = None;
 		if create {
+			// Grown from a call, the group takes the call over once it is on screen.
+			if let Some((channel, _)) = dm
+				&& let Some(from) = live_call(state, channel)
+			{
+				let mut people = self.selected.clone();
+				people.sort_unstable_by_key(|user| user.0);
+				moved = Some(GroupCall { from, people });
+			}
 			if let Some(command) = self.issue(state) {
 				if let Command::GroupAction { request, .. } = &command {
 					self.submitted = Some(*request);
@@ -250,11 +322,14 @@ impl NewMessageUi {
 			} else if group.is_none() && self.opened(state) {
 				// The conversation was already loaded, or already on screen.
 				close = true;
+			} else {
+				moved = None;
 			}
 		}
 		if (close || response.close) && self.submitted.is_none() {
 			*self = Self::default();
 		}
+		moved
 	}
 	/// One recipient opens a DM; more become a group the service admits.
 	fn issue(&self, state: &mut State) -> Option<Command> {

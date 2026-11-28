@@ -5052,3 +5052,7 @@ group-add-title = 添加朋友到私信
 group-add-subtitle = 选择要添加到此群组的朋友。
 group-add-full = 此群组已达到 10 人上限。
 group-add-confirm = 添加朋友
+group-create-subtitle = 选择朋友，与此人一起创建群组。
+group-create-call-subtitle = 选择要添加的朋友。通话将转到新群组并呼叫所有人。
+group-create-confirm = 创建群组
+group-create-friends-only = 只有朋友可以被添加到群组。
