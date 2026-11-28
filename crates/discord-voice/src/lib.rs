@@ -9,6 +9,7 @@ mod jitter;
 mod mixer;
 mod presentation;
 pub mod screen;
+pub mod soundboard;
 mod stream_audio_receive;
 mod stream_playout;
 mod stream_sync;

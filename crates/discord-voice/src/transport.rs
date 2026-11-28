@@ -346,6 +346,7 @@ pub async fn run(
 	camera: Option<Receiver<crate::camera_video::Frame>>,
 	remote_video: Option<VideoSink>,
 	stream_audio: Option<Receiver<crate::PlaybackFrame>>,
+	soundboard: Option<Receiver<crate::soundboard::Clip>>,
 	emit: impl Fn(Status) -> Result<(), ()> + Send + 'static,
 ) -> Result<(), &'static str> {
 	run_with_identity(
@@ -356,6 +357,7 @@ pub async fn run(
 		camera,
 		remote_video,
 		stream_audio,
+		soundboard,
 		emit,
 		Identity::generate(),
 	)
@@ -371,6 +373,7 @@ pub async fn run_with_identity(
 	camera: Option<Receiver<crate::camera_video::Frame>>,
 	remote_video: Option<VideoSink>,
 	stream_audio: Option<Receiver<crate::PlaybackFrame>>,
+	soundboard: Option<Receiver<crate::soundboard::Clip>>,
 	emit: impl Fn(Status) -> Result<(), ()> + Send + 'static,
 	identity: Arc<Identity>,
 ) -> Result<(), &'static str> {
@@ -384,6 +387,7 @@ pub async fn run_with_identity(
 			camera,
 			remote_video,
 			stream_audio,
+			soundboard,
 			emit,
 			identity,
 			url,
@@ -401,6 +405,7 @@ async fn run_inner(
 	camera: Option<Receiver<crate::camera_video::Frame>>,
 	remote_video: Option<VideoSink>,
 	stream_audio: Option<Receiver<crate::PlaybackFrame>>,
+	soundboard: Option<Receiver<crate::soundboard::Clip>>,
 	emit: impl Fn(Status) -> Result<(), ()>,
 	identity: Arc<Identity>,
 	url: String,
@@ -529,6 +534,7 @@ async fn run_inner(
 	let mut signal_window = Instant::now();
 	let mut signal_count = 0u16;
 	let mut capture_pacer = crate::capture::CapturePacer::default();
+	let mut clips = crate::soundboard::Clips::default();
 	let mut capture_at = Instant::now();
 	let mut capture_enabled = false;
 	let mut capture_reset = true;
@@ -713,7 +719,13 @@ async fn run_inner(
 					   local_activity=if (enabled || waiting) && !control.muted && !control.deafened && !stalled {
 						   crate::activity::hold_at(latest.as_ref().map_or(0.0, |frame| frame.iter().filter(|s| s.is_finite()).map(|s| s*s).sum()),local_activity,control.activity_threshold_db)
 					   } else {0};
-					   let active=enabled && !control.muted && !control.deafened && latest.is_some();
+					   // A played sound is sent even while self-muted, never while deafened or gated.
+					   if let Some(incoming)=&soundboard {
+						   if enabled && !waiting && !control.deafened {clips.receive(incoming);} else {clips.clear(incoming);}
+					   }
+					   let sounding=clips.sounding();
+					   let latest=if waiting {latest} else {clips.mix(latest)};
+					   let active=enabled && !control.deafened && latest.is_some() && (!control.muted || sounding);
 					   if active && !speaking {json_send(&mut ws,json!({"op":5,"d":{"speaking":1,"delay":0,"ssrc":ssrc}})).await?;speaking=true;}
 					   if !active && speaking && silence==0 {silence=5;}
 					   if enabled && (active || silence>0) {
@@ -3233,6 +3245,7 @@ mod tests {
 			Some(camera_rx),
 			None,
 			None,
+			None,
 			move |status| match status {
 				Status::Latency(sample) => latency_tx.try_send(sample).map_err(|_| ()),
 				status => status_tx.try_send(status).map_err(|_| ()),
@@ -3494,6 +3507,7 @@ mod tests {
 			playback,
 			control_rx,
 			Some(camera_rx),
+			None,
 			None,
 			None,
 			move |status| status_tx.try_send(status).map_err(|_| ()),

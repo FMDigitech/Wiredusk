@@ -1,7 +1,9 @@
-//! Plays the clip behind a soundboard effect. Whether every client plays the clip itself,
-//! rather than the voice server mixing it, is unverified; this device downloads it from the
-//! Discord CDN and plays it locally. All of it runs on one worker thread, never in a render or
-//! an audio callback, and stays bounded in bytes, clips, duration and concurrent playback.
+//! Plays the clip behind this account's own soundboard effect and mixes it into the call's
+//! outgoing voice. Participants on Discord's own client did not hear a sound from the effect
+//! event alone, so a sound reaches others through the sender's audio; another participant's
+//! effect is therefore not played again here (it arrives in their voice). The clip comes from
+//! the Discord CDN. All of it runs on one worker thread, never in a render or an audio
+//! callback, and stays bounded in bytes, clips, duration and concurrent playback.
 use client_core::{
 	State,
 	soundboard::{Effect, Event as SoundEvent},
@@ -16,6 +18,27 @@ use std::{
 	},
 	time::{Duration, Instant},
 };
+
+/// The joined call's queue for clips mixed into its outgoing voice; replaced by each call.
+static CALL_OUTPUT: std::sync::Mutex<Option<SyncSender<discord_voice::soundboard::Clip>>> =
+	std::sync::Mutex::new(None);
+
+/// Hands the newest call's soundboard queue to the worker; an ended call's queue just closes.
+pub fn set_call_output(output: SyncSender<discord_voice::soundboard::Clip>) {
+	if let Ok(mut slot) = CALL_OUTPUT.lock() {
+		*slot = Some(output);
+	}
+}
+
+/// Mono 48 kHz samples of a decoded stereo clip at `volume` percent, at most six seconds.
+fn outgoing_clip(stereo: &[[f32; 2]], volume: u8) -> discord_voice::soundboard::Clip {
+	let gain = f32::from(volume.min(100)) / 100.0;
+	stereo
+		.iter()
+		.take(discord_voice::soundboard::MAX_CLIP_SAMPLES)
+		.map(|[left, right]| ((left + right) * 0.5 * gain).clamp(-1.0, 1.0))
+		.collect()
+}
 
 /// Discord documents 512 KiB and 5.2 seconds as the largest clip a server can upload.
 const MAX_CLIP_BYTES: usize = 512 * 1024;
@@ -86,8 +109,13 @@ impl Soundboard {
 		let Some(call) = state.voice.active.as_ref() else {
 			return;
 		};
+		// Only this account's own sounds: another participant's arrives in their voice.
 		if call.channel != effect.channel
 			|| call.guild != effect.guild
+			|| state
+				.user
+				.as_ref()
+				.is_none_or(|user| user.id != effect.user)
 			|| call.deafened
 			|| call.server_deafened
 			|| !matches!(call.phase, Phase::Connected | Phase::Waiting)
@@ -203,6 +231,17 @@ fn run(receive: &mpsc::Receiver<Job>, epoch: &Arc<AtomicU64>) {
 		};
 		if epoch.load(Ordering::Acquire) != job.epoch {
 			continue;
+		}
+		// The call hears it through this device's voice; a full queue skips only that copy.
+		let output = CALL_OUTPUT.lock().ok().and_then(|slot| slot.clone());
+		if let Some(output) = output
+			&& let Ok(stereo) = crate::notification_sounds::clip_samples(
+				bytes,
+				48_000,
+				&|| epoch.load(Ordering::Acquire) == job.epoch,
+				MAX_SECONDS,
+			) {
+			let _ = output.try_send(outgoing_clip(&stereo, job.volume));
 		}
 		let finished = Arc::new(AtomicBool::new(false));
 		let cancel = epoch.clone();

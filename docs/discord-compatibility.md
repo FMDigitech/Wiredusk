@@ -20,7 +20,7 @@ synthetic.
 | Plays are not spaced locally: any sound can be sent again, or another started, while earlier plays are still waiting on the service (at most 8 in flight) | Local choice. Discord documents no client-side spacing; the service's own limit still answers with a rate-limit failure, shown in the popup |
 | Soundboard in a private call: the same send route on the DM channel, no permission bits checked locally, and `VOICE_CHANNEL_EFFECT_SEND` without `guild_id` for that channel | **Unofficial.** Discord's own client offers the soundboard in private calls; the API documents only guild voice channels |
 | Favorite sounds come from `GET /users/@me/settings-proto/2` (FrecencyUserSettings), field 8 `favorite_soundboard_sounds`, sound ids in field 1, shown first in the popup. A star beside each sound adds or removes one: a fresh read, then `PATCH` of field 8 with `required_data_version`, written as one packed fixed64 list with every other subfield kept, and accepted only when the saved settings changed that sound alone | **Unofficial and unverified.** The field numbers and the fixed64 type come from community protobuf definitions; ids are read as fixed64, packed or varint, an unreadable subtree hides favorites and is never rewritten, and a failed save restores the star without retrying |
-| Every client downloads and plays the clip itself after `VOICE_CHANNEL_EFFECT_SEND`, including the sender | **Unverified.** It is assumed from how the effect event is shaped; if the voice server mixes the sound into the call instead, local playback would double it |
+| A sound reaches the call through the sender's own voice: after `VOICE_CHANNEL_EFFECT_SEND` for its own sound, this device plays the clip locally and mixes it into its outgoing audio (even while self-muted, never while deafened); another participant's effect is not played again | **Owner report, November 28, 2026:** participants on Discord's own client did not hear sounds that were only announced by the effect event. That Discord's own client mixes its sounds the same way is **unverified** |
 
 Bounds and failure behaviour:
 
@@ -33,7 +33,7 @@ Bounds and failure behaviour:
   evicting the least recently updated first; state is cleared on a new session.
 - Playback runs on one worker thread, never in a render or an audio callback. A clip is limited
   to 512 KiB, 6 s of audio and four sounding at once; at most 16 clips and 4 MiB stay in
-  memory. The download uses HTTPS, no proxy, no redirects, a 15 s timeout and honours a CDN
+  memory. The voice transport mixes at most four outgoing clips of 6 s each, queued four deep. The download uses HTTPS, no proxy, no redirects, a 15 s timeout and honours a CDN
   rate-limit wait. Nothing is written to disk. Leaving the call, a deafened call and a
   stopped session silence every clip.
 - Disabled states (not connected, server-muted or deafened, self-deafened, missing permission,

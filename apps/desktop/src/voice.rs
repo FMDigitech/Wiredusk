@@ -1940,6 +1940,10 @@ impl Voice {
 		let (camera_frames, camera_receive) =
 			mpsc::sync_channel(discord_voice::camera_video::MAX_QUEUED_FRAMES);
 		let (stream_audio, stream_audio_receive) = mpsc::sync_channel(8);
+		// Sounds this account plays reach the call through this queue; a newer call replaces it.
+		let (soundboard_send, soundboard_receive) =
+			mpsc::sync_channel(discord_voice::soundboard::MAX_CLIPS);
+		crate::soundboard::set_call_output(soundboard_send);
 		let (playback, playback_receive) = mpsc::sync_channel(8);
 		let (send, events) = mpsc::sync_channel(8);
 		let failure = Arc::new(OnceLock::new());
@@ -2042,6 +2046,7 @@ impl Voice {
 				},
 				Some(sink),
 				Some(stream_audio_receive),
+				Some(soundboard_receive),
 				move |event| {
 					let notice = match event {
 						Status::TransportReady => Notice::TransportReady(negotiation_revision),
