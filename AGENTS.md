@@ -1,6 +1,6 @@
-# Serein agent guide
+# Wiredusk agent guide
 
-Serein is an unofficial native Rust/egui client for existing Discord accounts. It is not a bot,
+Wiredusk is an unofficial native Rust/egui client for existing Discord accounts. It is not a bot,
 backend, web wrapper, or separate voice service.
 
 ## Product and security boundaries
@@ -23,29 +23,27 @@ Read the code and only the docs relevant to the requested change. Useful referen
 for UI, `docs/discord-compatibility.md` for protocol, `docs/storage-policy.md` for persistence,
 `docs/platform-support.md` for platform work, and the extension SDK docs for authoring changes.
 
-## Delivery
+## Local workflow
 
-Feature/fix requests authorize implementation and the ordinary tested PR workflow: task branch,
-local checks, synthetic screenshots and measurements when relevant, commit, push to `origin`,
-and create or update a PR. Follow `.agents/skills/wiredusk-delivery/SKILL.md`. Reuse an open task
-PR. Mark complete implementations ready for review; only unfinished requested work belongs in draft.
-CI failures or unavailable evidence do not determine draft status. Report checks and limitations
-accurately. Never deploy, release or change repository permissions.
+Use `/Users/ftontaro/Desktop/Wiredusk` as the single checkout for editing, testing, building,
+and committing. Work directly on local `main`. Create another branch, clone, worktree, or checkout
+only if the owner explicitly requests one. This workflow takes precedence over defaults in the
+upstream repository and in delivery skills.
 
-After pushing changes to an open PR, request fresh review from its existing human reviewers
-and prompt the review bots that reviewed it using their supported re-review commands. This is
-authorized delivery work; do not ask the owner again. Include the pushed commit and a brief
-summary of addressed findings, and ask reviewers to reassess and resolve findings they confirm
-are fixed. Verify the requests were submitted and report review as pending until it completes.
-Do not resolve reviewers' threads on their behalf or treat a re-review request as approval.
+Feature and fix requests authorize local implementation, checks, and commits on `main`.
+Pushes, PR creation or updates, releases, and other publication require an explicit request.
+Use `.agents/skills/wiredusk-delivery/SKILL.md` only for explicitly requested PR delivery.
+Keep the single-checkout workflow unless the owner requests otherwise. Never change repository
+permissions.
+
+Run builds from the Wiredusk root using the pinned Rust toolchain and lockfile. On macOS,
+run `cargo xtask package` there and use the resulting `dist/Wiredusk.app`. A build from the
+working checkout includes tracked source edits already present. Report their inclusion if relevant.
 
 ### `!fast`
 
 Implement locally and run only the smallest useful debug command. Skip tests, packages, screenshots,
-measurements, commits, pushes and PR work. Keep changes uncommitted. If this branch has an open task
-PR, offer to update it on confirmation. Otherwise ask whether the owner wants a PR or a direct push
-to `main`. After confirmation, run the required format and Clippy checks, fix failures, and deliver
-only to the chosen destination. Never include unrelated work.
+measurements, and commits. Keep the changes on local `main`.
 
 For application work outside `!fast`, use the pinned toolchain and lockfile, run focused checks and
 `cargo xtask check`; run `node tests/login-handoff.cjs` for auth changes and `cargo xtask package`
@@ -78,20 +76,19 @@ a quick read of the code would not. Prefer extending an existing test over addin
 
 ## Git
 
-Check `git status --short`, branch/upstream and `git fetch origin`. Discover the remote default
-branch. Fast-forward only; never switch another task branch. Start from a clean default branch and
-create a scoped task branch. Preserve unrelated changes; never stash, reset, discard or commit them.
-Use a separate worktree when dirty state cannot be safely separated. Stage explicit task files,
-review the staged diff, use a scoped Conventional Commit, and push normally.
+Check `git status --short --branch` before editing. Preserve unrelated working-tree and staged
+changes. Never stash, reset, discard, or commit those changes. Stage only the task's files or hunks,
+review the staged diff, and commit the task on local `main` with a scoped Conventional Commit.
+Use fast-forward updates for integration. Fetch only when needed for the requested work.
 
-For PRs use `.github/pull_request_template.md`, explicit base/head and `gh pr create/edit`. User
-visible changes need before/after screenshots; runtime changes need relevant performance comparisons.
-Use the delivery skill for evidence. Inspect checks, fix task-caused failures and report pending or
-pre-existing failures honestly. Do not create `docs/progress.md` or `docs/adr/`; update performance,
-compatibility, storage or dependency docs when their claims change.
+For explicitly requested PR delivery, use the repository template, an explicit base and head,
+and the delivery skill. Report checks and limitations accurately. Do not create
+`docs/progress.md` or `docs/adr/`; update performance, compatibility, storage, or dependency
+docs when their claims change.
 
-For author-visible SDK changes, use `.agents/skills/serein-sdk-wiki/SKILL.md` and publish its
-reviewed wiki update from the pushed source commit. Keep unmerged capabilities labeled Preview.
+For author-visible SDK changes, follow the local documentation guidance in
+`.agents/skills/serein-sdk-wiki/SKILL.md`. Publish a wiki update only at the owner's explicit
+request, using the pushed source commit. Keep unmerged capabilities labeled Preview.
 
 Load optional skills only for their specific workflows: `ponytail` for complexity tradeoffs,
 `visual-design-polish` for substantial UI polish, `gh-fix-ci` for CI diagnosis, and
