@@ -5453,7 +5453,6 @@ dependencies = [
  "rfd",
  "serde_json",
  "symphonia",
- "tauri-winrt-notification",
  "tempfile",
  "tokio",
  "url",

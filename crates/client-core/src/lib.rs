@@ -3554,9 +3554,9 @@ impl State {
 							participants.retain(|p| p.user != user);
 						}
 					}
-					for (id, ringing) in &mut self.voice.dm_ringing {
-						if *id == channel {
-							ringing.retain(|id| *id != user);
+					for ringing in &mut self.voice.dm_ringing {
+						if ringing.channel == channel {
+							ringing.recipients.retain(|id| *id != user);
 						}
 					}
 					if let Some(call) = &mut self.voice.active
@@ -3716,6 +3716,7 @@ impl State {
 				self.voice.dm_calls.clear();
 				self.voice.dm_participants.clear();
 				self.voice.dm_ringing.clear();
+				self.voice.incoming = None;
 				self.voice.ring_error = None;
 				self.soundboard.reset();
 				self.members = None;

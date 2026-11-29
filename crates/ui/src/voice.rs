@@ -21,6 +21,7 @@ pub(super) struct VoiceDrag(pub Id, pub Id, pub Id);
 pub(super) struct CallSwitch {
 	from: (Id, u64),
 	channel: Id,
+	incoming: Option<(Id, u64)>,
 	ring: bool,
 	generation: u64,
 	confirmed_at: Option<std::time::Instant>,
@@ -2311,6 +2312,29 @@ impl MessagingUi {
 		self.request_call_audio(state, channel, ring, Some((muted, deafened)), commands)
 	}
 
+	/// Answer a desktop alert through the same device settings and call-switch flow as the UI.
+	pub fn answer_incoming_call(
+		&mut self,
+		state: &mut State,
+		incoming: (Id, u64),
+		commands: &mut Vec<Command>,
+	) {
+		if state.voice.incoming_call() != Some(incoming) {
+			return;
+		}
+		match self.request_call_audio(state, incoming.0, false, None, commands) {
+			Ok(()) => {
+				if let Some(switch) = &mut self.voice_switch {
+					switch.incoming = Some(incoming);
+				}
+				if let Some(command) = state.select(incoming.0) {
+					commands.push(command);
+				}
+			}
+			Err(reason) => self.toasts.push(crate::design::Level::Error, reason),
+		}
+	}
+
 	pub(crate) fn request_call_audio(
 		&mut self,
 		state: &mut State,
@@ -2329,6 +2353,7 @@ impl MessagingUi {
 			self.voice_switch = Some(CallSwitch {
 				from: (call.channel, call.request),
 				channel,
+				incoming: None,
 				ring,
 				generation: state.generation,
 				confirmed_at: None,
@@ -2400,6 +2425,7 @@ impl MessagingUi {
 			self.voice_switch = Some(CallSwitch {
 				from: moving.from,
 				channel: group,
+				incoming: None,
 				ring: true,
 				generation: state.generation,
 				confirmed_at: Some(std::time::Instant::now()),
@@ -2465,6 +2491,9 @@ impl MessagingUi {
 		if switch.generation != state.generation
 			|| !self.voice_available
 			|| !state.can_call(switch.channel)
+			|| switch
+				.incoming
+				.is_some_and(|incoming| state.voice.incoming_call() != Some(incoming))
 		{
 			self.voice_switch = None;
 			return;
@@ -7542,6 +7571,22 @@ mod tests {
 		);
 		messaging.voice_available = true;
 		assert!(messaging.call_unavailable(&state, Id(1)).is_none());
+
+		let mut commands = Vec::new();
+		messaging.answer_incoming_call(&mut state, (Id(1), u64::MAX), &mut commands);
+		assert!(commands.is_empty());
+		assert!(state.voice.active.is_none());
+		let current = state.voice.incoming_call().unwrap();
+		messaging.answer_incoming_call(&mut state, current, &mut commands);
+		assert!(matches!(
+			commands.first(),
+			Some(Command::Voice(client_core::voice::Command::Join {
+				channel: Id(1),
+				ring: false,
+				..
+			}))
+		));
+		assert!(state.voice.incoming_call().is_none());
 	}
 
 	#[test]

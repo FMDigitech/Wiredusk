@@ -1,32 +1,67 @@
-//! Device-preference-controlled OS alerts. Message previews are bounded before reaching this worker.
+//! Device-preference-controlled OS alerts. Text is bounded before reaching this worker.
 use std::sync::{
-	Arc,
+	Arc, Mutex,
 	atomic::{AtomicU64, Ordering},
 	mpsc::{self, Receiver, SyncSender},
 };
 
-// Windows delivers activation through its callback; other platforms retain one cancellable future.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+mod macos;
 #[cfg(target_os = "windows")]
-type NotificationHandle = ();
-#[cfg(not(target_os = "windows"))]
+mod windows_toast;
+
 struct NotificationHandle {
+	#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 	response: Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>>,
 	close: Box<dyn FnOnce()>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CallTarget {
+	pub session: u64,
+	pub channel: model::Id,
+	pub attempt: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallAction {
+	Open,
+	Answer,
+	Decline,
+}
+
+const ANSWER: &str = "answer";
+const DECLINE: &str = "decline";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+	Channel(model::Id),
+	Call(CallTarget, CallAction),
+}
+
 struct Activation {
-	send: SyncSender<(u64, model::Id)>,
+	send: SyncSender<(u64, Action)>,
 	generation: u64,
 	channel: Option<model::Id>,
+	call: Option<CallTarget>,
 	wake: Arc<dyn Fn() + Send + Sync>,
 	restore: Arc<dyn Fn() + Send + Sync>,
 }
 impl Activation {
-	fn clicked(&self) {
-		if let Some(channel) = self.channel
-			&& self.send.try_send((self.generation, channel)).is_ok()
+	fn clicked(&self, button: Option<&str>) {
+		let action = match (self.call, button) {
+			(Some(call), Some(ANSWER)) => Some(Action::Call(call, CallAction::Answer)),
+			(Some(call), Some(DECLINE)) => Some(Action::Call(call, CallAction::Decline)),
+			(Some(call), None) => Some(Action::Call(call, CallAction::Open)),
+			(None, None) => self.channel.map(Action::Channel),
+			_ => None,
+		};
+		if let Some(action) = action
+			&& self.send.try_send((self.generation, action)).is_ok()
 		{
+			// On compositors such as Hyprland, a parked window needs to be mapped
+			// before its event loop will process even a background action.
 			(self.restore)();
 			(self.wake)();
 		}
@@ -79,11 +114,23 @@ impl Status {
 	}
 }
 
+#[derive(Clone)]
 struct Alert {
 	title: Box<str>,
 	body: Box<str>,
 	image_path: Option<Box<str>>,
+	buttons: Option<[Box<str>; 2]>,
 }
+
+/// Labels supplied by the active application locale.
+pub struct CallNotice {
+	pub title: String,
+	pub conversation: String,
+	pub answer: String,
+	pub decline: String,
+}
+
+type Incoming = Arc<Mutex<Option<(CallTarget, Alert)>>>;
 
 struct Command {
 	generation: u64,
@@ -93,9 +140,10 @@ struct Command {
 
 /// Created without OS calls or a thread. The worker starts only when the device setting is enabled.
 pub struct Notifications {
-	activated: Receiver<(u64, model::Id)>,
-	activation_send: SyncSender<(u64, model::Id)>,
+	activated: Receiver<(u64, Action)>,
+	activation_send: SyncSender<(u64, Action)>,
 	send: Option<SyncSender<Command>>,
+	incoming: Incoming,
 	generation: Arc<AtomicU64>,
 	status: Arc<AtomicU64>,
 	wake: Arc<dyn Fn() + Send + Sync>,
@@ -114,6 +162,7 @@ impl Notifications {
 			activated,
 			activation_send,
 			send: None,
+			incoming: Arc::default(),
 			generation: Arc::new(AtomicU64::new(0)),
 			status: Arc::new(AtomicU64::new(0)),
 			wake: Arc::new(wake),
@@ -127,6 +176,9 @@ impl Notifications {
 			return;
 		}
 		let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
+		if !enabled {
+			*self.incoming.lock().expect("incoming notification") = None;
+		}
 		self.status.store(
 			encoded(
 				generation,
@@ -145,9 +197,10 @@ impl Notifications {
 			let wake = Arc::clone(&self.wake);
 			let restore = Arc::clone(&self.restore);
 			let activated = self.activation_send.clone();
+			let incoming = Arc::clone(&self.incoming);
 			if std::thread::Builder::new()
 				.name("serein-notifications".into())
-				.spawn(move || worker(receive, current, status, wake, restore, activated))
+				.spawn(move || worker(receive, current, status, wake, restore, activated, incoming))
 				.is_err()
 			{
 				self.status
@@ -156,14 +209,7 @@ impl Notifications {
 			}
 			self.send = Some(send);
 		}
-		// If full, the next queued command also observes the changed generation and clears.
-		if let Some(send) = &self.send {
-			let _ = send.try_send(Command {
-				generation,
-				channel: None,
-				alert: None,
-			});
-		}
+		self.refresh_worker();
 	}
 
 	/// Cancel queued alerts and close the outstanding alert where supported. OS history may remain.
@@ -181,9 +227,49 @@ impl Notifications {
 		let generation = self.generation.fetch_add(2, Ordering::AcqRel) + 2;
 		self.status
 			.store(encoded(generation, result), Ordering::Release);
+		self.refresh_worker();
+	}
+
+	/// One replaceable call slot. Any queued command also wakes the worker to read it.
+	pub fn set_incoming_call(
+		&self,
+		target: Option<CallTarget>,
+		notice: impl FnOnce(CallTarget) -> CallNotice,
+	) {
+		let mut incoming = self.incoming.lock().expect("incoming notification");
+		if incoming.as_ref().map(|(target, _)| *target) == target {
+			return;
+		}
+		*incoming = target.map(|target| {
+			let notice = notice(target);
+			(
+				target,
+				Alert {
+					title: bounded(&notice.title, TITLE_BYTES),
+					body: bounded(&notice.conversation, BODY_BYTES),
+					image_path: None,
+					buttons: Some([
+						bounded(&notice.answer, TITLE_BYTES),
+						bounded(&notice.decline, TITLE_BYTES),
+					]),
+				},
+			)
+		});
+		drop(incoming);
+		self.refresh_worker();
+	}
+
+	pub fn clear_incoming_call(&self) {
+		let previous = self.incoming.lock().expect("incoming notification").take();
+		if previous.is_some() {
+			self.refresh_worker();
+		}
+	}
+
+	fn refresh_worker(&self) {
 		if let Some(send) = &self.send {
 			let _ = send.try_send(Command {
-				generation,
+				generation: self.generation.load(Ordering::Acquire),
 				channel: None,
 				alert: None,
 			});
@@ -196,6 +282,7 @@ impl Notifications {
 			title: "Wiredusk".into(),
 			body: GENERIC_BODY.into(),
 			image_path: None,
+			buttons: None,
 		})
 	}
 	pub fn notify_message(&self, title: String, body: String, image_path: Option<String>) -> bool {
@@ -210,10 +297,18 @@ impl Notifications {
 	) -> bool {
 		self.message(Some(channel), title, body, image_path)
 	}
-	pub fn take_activation(&self) -> Option<model::Id> {
+	pub fn take_activation(&self) -> Option<Action> {
 		let current = self.generation.load(Ordering::Acquire);
-		self.activated.try_iter().find_map(|(generation, channel)| {
-			(current & 1 != 0 && current == generation).then_some(channel)
+		let incoming = self.incoming.lock().expect("incoming notification");
+		self.activated.try_iter().find_map(|(generation, action)| {
+			(current & 1 != 0
+				&& match action {
+					Action::Channel(_) => current == generation,
+					Action::Call(target, _) => {
+						incoming.as_ref().is_some_and(|(now, _)| *now == target)
+					}
+				})
+			.then_some(action)
 		})
 	}
 	fn message(
@@ -236,6 +331,7 @@ impl Notifications {
 				title: title.into_boxed_str(),
 				body: body.into_boxed_str(),
 				image_path: image_path.map(String::into_boxed_str),
+				buttons: None,
 			},
 			channel,
 		)
@@ -288,6 +384,10 @@ impl Notifications {
 	}
 }
 
+fn bounded(text: &str, bytes: usize) -> Box<str> {
+	text[..text.floor_char_boundary(bytes)].into()
+}
+
 impl Drop for Notifications {
 	fn drop(&mut self) {
 		self.clear();
@@ -305,27 +405,18 @@ fn worker(
 	status: Arc<AtomicU64>,
 	wake: Arc<dyn Fn() + Send + Sync>,
 	restore: Arc<dyn Fn() + Send + Sync>,
-	activated: SyncSender<(u64, model::Id)>,
+	activated: SyncSender<(u64, Action)>,
+	incoming: Incoming,
 ) {
 	let mut generation = 0;
 	let mut outcome = Status::Disabled;
-	let mut outstanding: Option<NotificationHandle> = None;
+	let mut message = None;
+	let mut call = None;
+	let mut shown_call = None;
 	loop {
-		#[cfg(not(target_os = "windows"))]
-		if let Some(handle) = &mut outstanding
-			&& let Some(response) = &mut handle.response
-			&& response
-				.as_mut()
-				.poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
-				.is_ready()
-		{
-			handle.response = None;
-		}
-		#[cfg(not(target_os = "windows"))]
-		let waiting = outstanding
-			.as_ref()
-			.is_some_and(|handle| handle.response.is_some());
-		#[cfg(target_os = "windows")]
+		#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+		let waiting = poll_response(&mut message) | poll_response(&mut call);
+		#[cfg(any(target_os = "windows", target_os = "macos"))]
 		let waiting = false;
 		let command = if waiting {
 			match receive.recv_timeout(std::time::Duration::from_millis(100)) {
@@ -339,10 +430,12 @@ fn worker(
 		};
 		let active = current.load(Ordering::Acquire);
 		if active != generation {
-			close(&mut outstanding);
+			close(&mut message);
 			let was_enabled = generation & 1 != 0;
 			generation = active;
 			outcome = if generation & 1 == 0 {
+				close(&mut call);
+				shown_call = None;
 				Status::Disabled
 			} else if !was_enabled
 				|| status.load(Ordering::Acquire) == encoded(generation, Status::Enabling)
@@ -354,6 +447,33 @@ fn worker(
 			publish(&status, generation, outcome);
 			wake();
 		}
+		{
+			let pending = incoming.lock().expect("incoming notification");
+			let target = pending.as_ref().map(|(target, _)| *target);
+			if target != shown_call {
+				let next = pending.clone();
+				drop(pending);
+				close(&mut call);
+				shown_call = None;
+				if outcome == Status::Ready
+					&& let Some((target, alert)) = next
+				{
+					shown_call = Some(target);
+					call = show(
+						&alert,
+						Activation {
+							send: activated.clone(),
+							generation,
+							channel: None,
+							call: Some(target),
+							wake: Arc::clone(&wake),
+							restore: Arc::clone(&restore),
+						},
+					)
+					.ok();
+				}
+			}
+		}
 		if outcome != Status::Ready
 			|| command.alert.is_none()
 			|| command.generation != generation
@@ -361,29 +481,45 @@ fn worker(
 		{
 			continue;
 		}
-		// Keep at most one notification/response handle, including in OS history where supported.
-		close(&mut outstanding);
+		// One message and one call may remain outstanding independently.
+		close(&mut message);
 		let activation = Activation {
 			send: activated.clone(),
 			generation,
 			channel: command.channel,
+			call: None,
 			wake: Arc::clone(&wake),
 			restore: Arc::clone(&restore),
 		};
-		outcome = match show(command.alert.as_ref().expect("checked above"), activation) {
+		let result = match show(command.alert.as_ref().expect("checked above"), activation) {
 			Ok(handle) => {
-				outstanding = Some(handle);
+				message = Some(handle);
 				Status::Ready
 			}
 			Err(()) => Status::Unavailable,
 		};
 		if current.load(Ordering::Acquire) != generation {
-			close(&mut outstanding);
+			close(&mut message);
 		}
-		publish(&status, generation, outcome);
+		publish(&status, generation, result);
 		wake();
 	}
-	close(&mut outstanding);
+	close(&mut message);
+	close(&mut call);
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn poll_response(handle: &mut Option<NotificationHandle>) -> bool {
+	let Some(handle) = handle else { return false };
+	if let Some(response) = &mut handle.response
+		&& response
+			.as_mut()
+			.poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+			.is_ready()
+	{
+		handle.response = None;
+	}
+	handle.response.is_some()
 }
 
 fn publish(status: &AtomicU64, generation: u64, outcome: Status) {
@@ -401,7 +537,10 @@ fn authorize() -> Status {
 		}
 		request_badge_authorization();
 		match notify_rust::request_auth_blocking() {
-			Ok(true) => Status::Ready,
+			Ok(true) => {
+				macos::install();
+				Status::Ready
+			}
 			Ok(false) => Status::Denied,
 			Err(_) => Status::Unavailable,
 		}
@@ -410,7 +549,7 @@ fn authorize() -> Status {
 	{
 		use windows::{UI::Notifications::ToastNotificationManager, core::HSTRING};
 		let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(
-			"cz.viceverse.serein",
+			windows_toast::APP_ID,
 		));
 		match notifier {
 			Ok(notifier) => windows_setting_status(notifier.Setting(), windows_shortcut_exists()),
@@ -471,72 +610,33 @@ fn windows_shortcut_exists() -> bool {
 	})
 }
 
+#[cfg(target_os = "macos")]
+use macos::show;
+#[cfg(target_os = "windows")]
+use windows_toast::show;
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn show(alert: &Alert, activation: Activation) -> Result<NotificationHandle, ()> {
-	#[cfg(target_os = "macos")]
-	{
-		// The blocking wrapper mistakes a busy AppKit run loop for a stopped one.
-		// Await the OS completion on this worker; never block the native UI thread.
-		let native = mac_usernotifications::Notification::from(&notification(alert));
-		let handle = futures_lite::future::block_on(native.send()).map_err(|_| ())?;
-		let id = handle.notification_id().to_owned();
-		Ok(NotificationHandle {
-			response: Some(Box::pin(async move {
-				if handle
-					.response()
-					.await
-					.is_ok_and(|response| response.is_default_action())
-				{
-					activation.clicked();
-				}
-			})),
-			close: Box::new(move || {
-				futures_lite::future::block_on(mac_usernotifications::close_delivered(&id))
-			}),
-		})
-	}
-	#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-	{
-		let handle = Arc::new(notification(alert).show().map_err(|_| ())?);
-		let response_handle = Arc::clone(&handle);
-		Ok(NotificationHandle {
-			response: Some(Box::pin(async move {
-				response_handle
-					.wait_for_action_async(|response| {
-						if response.is_default_action() {
-							activation.clicked();
-						}
-					})
-					.await;
-			})),
-			close: Box::new(move || {
-				if let Ok(handle) = Arc::try_unwrap(handle) {
-					handle.close();
-				}
-			}),
-		})
-	}
-	#[cfg(target_os = "windows")]
-	{
-		use tauri_winrt_notification::{IconCrop, Toast};
-		let mut toast = Toast::new("cz.viceverse.serein")
-			.title(&alert.title)
-			.text1(&alert.body)
-			.on_activated(move |_| {
-				activation.clicked();
-				Ok(())
-			})
-			.sound(None);
-		if let Some(path) = &alert.image_path
-			&& std::path::Path::new(path.as_ref()).is_file()
-		{
-			toast = toast.icon(
-				std::path::Path::new(path.as_ref()),
-				IconCrop::Circular,
-				&alert.title,
-			);
-		}
-		toast.show().map_err(|_| ())
-	}
+	let handle = Arc::new(notification(alert).show().map_err(|_| ())?);
+	let response_handle = Arc::clone(&handle);
+	Ok(NotificationHandle {
+		response: Some(Box::pin(async move {
+			response_handle
+				.wait_for_action_async(|response| match response {
+					notify_rust::NotificationResponse::Default => activation.clicked(None),
+					notify_rust::NotificationResponse::Action(action) => {
+						activation.clicked(Some(action))
+					}
+					_ => {}
+				})
+				.await;
+		})),
+		close: Box::new(move || {
+			if let Ok(handle) = Arc::try_unwrap(handle) {
+				handle.close();
+			}
+		}),
+	})
 }
 
 #[cfg(any(not(target_os = "windows"), test))]
@@ -548,7 +648,15 @@ fn notification(alert: &Alert) -> notify_rust::Notification {
 		.body(&alert.body)
 		.timeout(5_000);
 	#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-	notification.action("default", "Open channel");
+	if let Some([answer, decline]) = &alert.buttons {
+		notification
+			.timeout(120_000)
+			.action("default", "Open channel")
+			.action(ANSWER, answer)
+			.action(DECLINE, decline);
+	} else {
+		notification.action("default", "Open channel");
+	}
 	if let Some(path) = &alert.image_path
 		&& std::path::Path::new(path.as_ref()).is_file()
 	{
@@ -561,16 +669,10 @@ fn notification(alert: &Alert) -> notify_rust::Notification {
 }
 
 fn close(outstanding: &mut Option<NotificationHandle>) {
-	#[cfg(not(target_os = "windows"))]
 	if let Some(handle) = outstanding.take() {
+		#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 		drop(handle.response);
 		(handle.close)();
-	}
-	#[cfg(target_os = "windows")]
-	if outstanding.take().is_some() {
-		use windows::{UI::Notifications::ToastNotificationManager, core::HSTRING};
-		let _ = ToastNotificationManager::History()
-			.and_then(|history| history.ClearWithId(&HSTRING::from("cz.viceverse.serein")));
 	}
 }
 
@@ -583,26 +685,81 @@ pub fn debug_activation_check(channel: model::Id) -> model::Id {
 		send: notifications.activation_send.clone(),
 		generation: 1,
 		channel: Some(channel),
+		call: None,
 		wake: Arc::clone(&notifications.wake),
 		restore: Arc::clone(&notifications.restore),
 	};
-	click.clicked();
-	let selected = notifications
-		.take_activation()
-		.expect("click retains its channel");
-	assert_eq!(selected, channel);
-	click.clicked();
+	click.clicked(None);
+	assert_eq!(
+		notifications.take_activation(),
+		Some(Action::Channel(channel))
+	);
+	click.clicked(None);
 	notifications.dismiss();
 	assert_eq!(notifications.take_activation(), None);
-	click.clicked();
+	click.clicked(None);
 	notifications.clear();
 	assert_eq!(notifications.take_activation(), None);
-	selected
+	channel
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn call_actions_only_apply_to_the_current_ring() {
+		let notifications = Notifications::new(|| {}, || {});
+		notifications.generation.store(1, Ordering::Release);
+		let target = CallTarget {
+			session: 7,
+			channel: model::Id(2),
+			attempt: 1,
+		};
+		let next = CallTarget {
+			attempt: 2,
+			..target
+		};
+		let notice = |_| CallNotice {
+			title: "Incoming call".into(),
+			conversation: "👋".repeat(BODY_BYTES),
+			answer: "Answer".into(),
+			decline: "Decline".into(),
+		};
+		let click = |call| Activation {
+			send: notifications.activation_send.clone(),
+			generation: 1,
+			channel: None,
+			call: Some(call),
+			wake: Arc::clone(&notifications.wake),
+			restore: Arc::clone(&notifications.restore),
+		};
+		notifications.set_incoming_call(Some(target), notice);
+		click(target).clicked(Some(ANSWER));
+		notifications.set_incoming_call(Some(next), notice);
+		assert_eq!(notifications.take_activation(), None);
+		assert!(
+			notifications
+				.incoming
+				.lock()
+				.unwrap()
+				.as_ref()
+				.unwrap()
+				.1
+				.body
+				.len() <= BODY_BYTES
+		);
+
+		click(next).clicked(Some("dismiss"));
+		click(next).clicked(Some(DECLINE));
+		assert_eq!(
+			notifications.take_activation(),
+			Some(Action::Call(next, CallAction::Decline))
+		);
+		click(next).clicked(None);
+		notifications.clear_incoming_call();
+		assert_eq!(notifications.take_activation(), None);
+	}
 	#[cfg(target_os = "windows")]
 	#[test]
 	fn missing_windows_settings_entry_allows_delivery_but_denials_do_not() {
@@ -643,6 +800,7 @@ mod tests {
 			title: "Wiredusk".into(),
 			body: GENERIC_BODY.into(),
 			image_path: None,
+			buttons: None,
 		});
 		assert_eq!(alert.summary, "Wiredusk");
 		assert_eq!(alert.body, "You have a new message.");
