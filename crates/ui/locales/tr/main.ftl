@@ -4135,6 +4135,9 @@ video-show-player-video-volume = Video sesi
 voice-call-bar-call-in-progress = Arama devam ediyor
 # Context: call_bar
 voice-call-bar-incoming-call = Gelen arama…
+voice-incoming-notification-private-call = Özel arama
+voice-incoming-notification-answer = Yanıtla
+voice-incoming-notification-decline = Reddet
 # Context: call_bar
 voice-call-bar-join-call = Görüşmeye katıl
 # Context: call_bar

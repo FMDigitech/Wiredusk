@@ -4173,6 +4173,9 @@ video-show-player-video-volume = 视频音量
 voice-call-bar-call-in-progress = 通话进行中
 # Context: call_bar
 voice-call-bar-incoming-call = 来电中…
+voice-incoming-notification-private-call = 私人通话
+voice-incoming-notification-answer = 接听
+voice-incoming-notification-decline = 拒绝
 # Context: call_bar
 voice-call-bar-join-call = 加入通话
 # Context: call_bar

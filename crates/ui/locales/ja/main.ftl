@@ -4135,6 +4135,9 @@ video-show-player-video-volume = ビデオの音量
 voice-call-bar-call-in-progress = 通話中
 # Context: call_bar
 voice-call-bar-incoming-call = 着信中…
+voice-incoming-notification-private-call = プライベート通話
+voice-incoming-notification-answer = 応答
+voice-incoming-notification-decline = 拒否
 # Context: call_bar
 voice-call-bar-join-call = 通話に参加する
 # Context: call_bar
