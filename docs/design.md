@@ -183,6 +183,12 @@ account card, and a "Voice Connected" panel above it while connected. While this
 screen share is capturing, a live section above "Voice Connected" shows the source, chosen
 height/frame rate and a stop control. Activities and soundboard are shown disabled.
 
+Incoming direct and group calls show a system notification while they ring. The notification
+shows the conversation name and offers **Answer** and **Decline**. Clicking the notification
+itself opens the conversation. The buttons may be inside the notification's options on macOS
+and depend on the notification service on Linux. System notifications, Do Not Disturb and
+conversation mutes control the banner. The incoming ringtone has its own sound toggle.
+
 Settings > Chat also offers an original native adaptation of Equicord's `noBlockedMessages`
 behavior (upstream reference `0d4da19faff378b7f62fd7fd31e78499a5e03e5b`, GPL-3.0-or-later), not
 its renderer patches or another restrictions manager. The default-off preference filters visible

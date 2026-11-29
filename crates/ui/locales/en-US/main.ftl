@@ -4259,6 +4259,9 @@ video-show-player-unmute = Unmute
 voice-call-bar-call-in-progress = Call in progress
 # Context: call_bar
 voice-call-bar-incoming-call = Incoming call…
+voice-incoming-notification-private-call = Private call
+voice-incoming-notification-answer = Answer
+voice-incoming-notification-decline = Decline
 # Context: call_bar
 voice-call-bar-join-call = Join call
 # Context: call_bar

@@ -4,7 +4,45 @@ use model::{
 	Id, PresenceStatus,
 	notification_preferences::{Device, Sound},
 };
+use platform::notifications::{CallNotice, CallTarget};
 use std::time::{Duration, Instant};
+
+/// Uses the ringtone's mute and presence rules, independently of the sound toggle.
+pub fn incoming_call_target(
+	state: &State,
+	ui: &ui::MessagingUi,
+	fixture: bool,
+) -> Option<CallTarget> {
+	let (channel, attempt) = state.voice.incoming_call()?;
+	let allowed = if fixture {
+		state.demo && ui.notification_test_available
+	} else {
+		state.auth == AuthState::Authenticated
+			&& !state.demo
+			&& ui.own_presence.status != PresenceStatus::DoNotDisturb
+			&& state.notification_allowed(channel)
+			&& state.can_call(channel)
+	};
+	(ui.notifications_enabled && allowed).then_some(CallTarget {
+		session: state.generation,
+		channel,
+		attempt,
+	})
+}
+
+pub fn incoming_call_notice(state: &State, target: CallTarget) -> CallNotice {
+	use ui::i18n::translate;
+	CallNotice {
+		title: translate("voice-call-bar-incoming-call"),
+		conversation: state
+			.channel(target.channel)
+			.map(|channel| channel.name.clone())
+			.filter(|name| !name.trim().is_empty())
+			.unwrap_or_else(|| translate("voice-incoming-notification-private-call")),
+		answer: translate("voice-incoming-notification-answer"),
+		decline: translate("voice-incoming-notification-decline"),
+	}
+}
 
 pub enum Alert {
 	Message {

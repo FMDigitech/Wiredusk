@@ -166,6 +166,7 @@ pub struct State {
 	/// blocks the next join any more, so a pending call switch may go ahead.
 	pub abandoned: Option<(Id, u64)>,
 	pub incoming: Option<Id>,
+	incoming_sequence: u64,
 	/// One explicit outgoing attempt, confirmed only by service ringing recipients.
 	outgoing: Option<(Id, u64, bool)>,
 	/// Known service calls, independent of ringing and this device's media session.
@@ -173,13 +174,27 @@ pub struct State {
 	/// Last reported members of each known DM call, so answering or joining shows them at once.
 	pub(crate) dm_participants: Vec<(Id, Vec<Participant>)>,
 	/// Service-confirmed ringing, at most 64 calls with 64 recipient IDs each.
-	pub(crate) dm_ringing: Vec<(Id, Vec<Id>)>,
+	pub(crate) dm_ringing: Vec<PrivateRinging>,
 	pub ring_error: Option<(Id, u64, &'static str)>,
 	pub roster: Vec<RosterEntry>,
 	pub preview: Option<StreamPreview>,
 	sequence: u64,
 }
+
+pub(crate) struct PrivateRinging {
+	pub channel: Id,
+	pub recipients: Vec<Id>,
+	declined: bool,
+}
+
 impl State {
+	/// The current ring and its local identity. Discord's private call updates do not
+	/// supply a new ID when the same conversation rings again.
+	pub fn incoming_call(&self) -> Option<(Id, u64)> {
+		self.incoming
+			.map(|channel| (channel, self.incoming_sequence))
+	}
+
 	/// Bounded, retained private-call membership across conversations.
 	pub fn dm_call_participants(&self) -> impl Iterator<Item = (Id, &[Participant])> {
 		self.dm_participants
@@ -207,8 +222,8 @@ impl State {
 	pub fn ringing(&self, channel: Id) -> &[Id] {
 		self.dm_ringing
 			.iter()
-			.find(|(id, _)| *id == channel)
-			.map_or(&[], |(_, recipients)| recipients)
+			.find(|state| state.channel == channel)
+			.map_or(&[], |state| &state.recipients)
 	}
 }
 #[derive(Clone, Copy, Debug)]
@@ -746,7 +761,11 @@ impl ClientState {
 			|| self.user.as_ref().is_none_or(|own| own.id == recipient)
 			|| !self.dm_call_participant(channel, recipient)
 			|| (!stop && call.participants.iter().any(|p| p.user == recipient))
-			|| !self.voice.dm_ringing.iter().any(|(id, _)| *id == channel)
+			|| !self
+				.voice
+				.dm_ringing
+				.iter()
+				.any(|state| state.channel == channel)
 			|| self.voice.ringing(channel).contains(&recipient) != stop
 		{
 			return None;
@@ -778,9 +797,16 @@ impl ClientState {
 		}))
 	}
 	pub fn decline_call(&mut self) -> Option<crate::Command> {
-		Some(crate::Command::Voice(Command::Decline {
-			channel: self.voice.incoming.take()?,
-		}))
+		let channel = self.voice.incoming.take()?;
+		if let Some(state) = self
+			.voice
+			.dm_ringing
+			.iter_mut()
+			.find(|state| state.channel == channel)
+		{
+			state.declined = true;
+		}
+		Some(crate::Command::Voice(Command::Decline { channel }))
 	}
 	pub fn set_call_camera(&mut self, enabled: bool) -> Option<crate::Command> {
 		let call = self.voice.active.as_ref()?;
@@ -952,7 +978,12 @@ impl ClientState {
 						// ponytail: oldest call metadata is evicted; viewing that DM queries it again.
 						let evicted = self.voice.dm_calls.remove(0);
 						self.voice.dm_participants.retain(|(id, _)| *id != evicted);
-						self.voice.dm_ringing.retain(|(id, _)| *id != evicted);
+						self.voice
+							.dm_ringing
+							.retain(|state| state.channel != evicted);
+						if self.voice.incoming == Some(evicted) {
+							self.voice.incoming = None;
+						}
 					}
 					self.voice.dm_calls.push(channel);
 				}
@@ -978,23 +1009,39 @@ impl ClientState {
 							None
 						};
 					}
-					if self.user.as_ref().is_some_and(|u| ringing.contains(&u.id))
+					let owner_ringing = self.user.as_ref().is_some_and(|u| ringing.contains(&u.id));
+					// A snapshot can repeat the old ring before Discord processes our decline.
+					let declined = owner_ringing
 						&& self
 							.voice
-							.active
-							.as_ref()
-							.is_none_or(|c| c.channel != channel)
+							.dm_ringing
+							.iter()
+							.any(|state| state.channel == channel && state.declined);
+					if owner_ringing
+						&& !declined && self
+						.voice
+						.active
+						.as_ref()
+						.is_none_or(|c| c.channel != channel)
 					{
 						if self.voice.incoming.is_none() {
+							self.voice.incoming_sequence =
+								self.voice.incoming_sequence.wrapping_add(1);
 							self.voice.incoming = Some(channel);
 						}
 					} else if self.voice.incoming == Some(channel) {
 						self.voice.incoming = None;
 					}
-					self.voice.dm_ringing.retain(|(id, _)| *id != channel);
+					self.voice
+						.dm_ringing
+						.retain(|state| state.channel != channel);
 					let mut retained = Vec::with_capacity(MAX_PARTICIPANTS);
 					retained.extend(ringing);
-					self.voice.dm_ringing.push((channel, retained));
+					self.voice.dm_ringing.push(PrivateRinging {
+						channel,
+						recipients: retained,
+						declined,
+					});
 				}
 				if let Some(mut participants) = participants {
 					participants.shrink_to_fit();
@@ -1371,7 +1418,9 @@ impl ClientState {
 			self.voice.ring_error = None;
 		}
 		self.voice.dm_participants.retain(|(id, _)| *id != channel);
-		self.voice.dm_ringing.retain(|(id, _)| *id != channel);
+		self.voice
+			.dm_ringing
+			.retain(|state| state.channel != channel);
 		self.voice.roster.retain(|r| r.channel != channel);
 		if self
 			.voice
@@ -2149,7 +2198,7 @@ mod tests {
 			.voice
 			.dm_ringing
 			.iter()
-			.map(|(_, ids)| ids.capacity() * size_of::<Id>())
+			.map(|state| state.recipients.capacity() * size_of::<Id>())
 			.sum();
 		assert_eq!(bytes, MAX_DM_CALLS * MAX_PARTICIPANTS * size_of::<Id>());
 		state.disconnect_voice("Offline");
@@ -2229,6 +2278,35 @@ mod tests {
 		assert!(state.ring_recipient(Id(2), request, Id(3), true).is_none());
 		state.end_voice_channel(Id(2));
 		assert!(state.voice.ringing(Id(2)).is_empty());
+	}
+
+	#[test]
+	fn declining_clears_the_notification_until_a_new_ring() {
+		let mut state = dm_state();
+		let update = |ringing| Event::Call {
+			channel: Id(2),
+			ringing: Some(ringing),
+			participants: None,
+			unavailable: false,
+		};
+		state.apply_voice(update(vec![Id(1)]));
+		let first = state.voice.incoming_call().expect("incoming ring");
+		state.apply_voice(update(vec![Id(1)]));
+		assert_eq!(state.voice.incoming_call(), Some(first));
+		assert!(matches!(
+			state.decline_call(),
+			Some(crate::Command::Voice(Command::Decline { channel: Id(2) }))
+		));
+		state.apply_voice(update(vec![Id(1)]));
+		assert_eq!(state.voice.incoming_call(), None);
+
+		state.apply_voice(update(Vec::new()));
+		state.apply_voice(update(vec![Id(1)]));
+		let second = state.voice.incoming_call().expect("new ring");
+		assert_eq!(first.0, second.0);
+		assert_ne!(first.1, second.1);
+		state.disconnect_voice("Offline");
+		assert_eq!(state.voice.incoming_call(), None);
 	}
 
 	#[test]

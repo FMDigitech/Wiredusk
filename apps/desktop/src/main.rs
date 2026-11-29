@@ -1795,6 +1795,8 @@ impl Desktop {
 					)
 				}) {
 					test_support::voice_demo_state()
+				} else if std::env::args().any(|arg| arg == "--demo-incoming-call") {
+					test_support::incoming_call_demo_state()
 				} else if std::env::args().any(|arg| arg == "--demo-existing-call") {
 					test_support::existing_call_demo_state()
 				} else if std::env::args()
@@ -2197,8 +2199,13 @@ impl Desktop {
 			},
 			version: env!("CARGO_PKG_VERSION"),
 		};
-		messaging.notification_test_available =
-			demo && std::env::args().any(|arg| arg == "--demo-system-notifications");
+		messaging.notification_test_available = demo
+			&& std::env::args().any(|arg| {
+				matches!(
+					arg.as_str(),
+					"--demo-system-notifications" | "--demo-incoming-call"
+				)
+			});
 		if messaging.notification_test_available {
 			state.status = "Offline fixture · explicit system notification test";
 		}
@@ -3803,6 +3810,76 @@ impl Desktop {
 			self.request_history_clear(account);
 		}
 	}
+	fn poll_notification_actions(&mut self, ctx: &egui::Context) {
+		use platform::notifications::{Action, CallAction};
+
+		self.messaging.voice_available = true;
+		let authenticated = self.state.auth == AuthState::Authenticated;
+		self.notifications.set_enabled(
+			self.messaging.notifications_enabled
+				&& ((authenticated && !self.fixture_only)
+					|| (self.fixture_only && self.messaging.notification_test_available)),
+		);
+		let mut target = notification_runtime::incoming_call_target(
+			&self.state,
+			&self.messaging,
+			self.fixture_only,
+		);
+		self.notifications.set_incoming_call(target, |target| {
+			notification_runtime::incoming_call_notice(&self.state, target)
+		});
+		while let Some(action) = self.notifications.take_activation() {
+			match action {
+				Action::Channel(channel) if authenticated && !self.fixture_only => {
+					self.tray_window.show(ctx);
+					if let Some(command) = self.state.select(channel) {
+						self.command(command);
+					}
+				}
+				Action::Call(call, action) if target == Some(call) => {
+					if action != CallAction::Decline {
+						self.tray_window.show(ctx);
+					}
+					match action {
+						CallAction::Open => {
+							if let Some(command) = self.state.select(call.channel) {
+								self.command(command);
+							}
+						}
+						CallAction::Answer if !self.fixture_only => {
+							let mut commands = Vec::new();
+							self.messaging.answer_incoming_call(
+								&mut self.state,
+								(call.channel, call.attempt),
+								&mut commands,
+							);
+							for command in commands {
+								self.command(command);
+							}
+						}
+						CallAction::Decline if !self.fixture_only => {
+							if let Some(command) = self.state.decline_call() {
+								self.command(command);
+							}
+						}
+						CallAction::Answer | CallAction::Decline => {
+							self.state.voice.incoming = None;
+							self.state.status = match action {
+								CallAction::Answer => "Offline fixture · call answered",
+								_ => "Offline fixture · call declined",
+							};
+						}
+					}
+					if self.state.voice.incoming_call() != Some((call.channel, call.attempt)) {
+						target = None;
+						self.notifications.clear_incoming_call();
+					}
+				}
+				_ => {}
+			}
+		}
+	}
+
 	/// Dispatches one queued command to the demo or live transport.
 	fn command(&mut self, command: Command) {
 		// The offline preview has no one to tell.
@@ -6472,17 +6549,7 @@ impl eframe::App for Desktop {
 			audio::State::Ended => ui::AudioState::Ended,
 			audio::State::Failed(error) => ui::AudioState::Failed(error),
 		};
-		if self.state.auth != AuthState::Authenticated && !self.state.demo {
-			self.notifications.clear();
-		}
-		if let Some(channel) = self.notifications.take_activation()
-			&& self.state.auth == AuthState::Authenticated
-		{
-			self.tray_window.show(ctx);
-			if let Some(command) = self.state.select(channel) {
-				self.command(command);
-			}
-		}
+		self.poll_notification_actions(ctx);
 		if let Some(alert) = self.notification_runtime.poll(
 			&mut self.state,
 			&mut self.messaging,
@@ -6884,7 +6951,6 @@ impl eframe::App for Desktop {
 		}) {
 			self.messaging.accept_server_sticker(&ctx, scope, result);
 		}
-		self.messaging.voice_available = true;
 		if close_requested
 			&& !self.close_approved
 			&& !self.tray_window.system_close()
@@ -7106,10 +7172,6 @@ impl eframe::App for Desktop {
 					self.fixture_only || self.state.demo,
 				);
 			}
-			self.notifications.set_enabled(
-				self.messaging.notifications_enabled
-					&& (!self.fixture_only || self.messaging.notification_test_available),
-			);
 			if std::mem::take(&mut self.messaging.notification_test_requested)
 				&& self.messaging.notification_test_available
 			{

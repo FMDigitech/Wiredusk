@@ -919,13 +919,27 @@ pub fn call_demo_state() -> State {
 }
 /// Synthetic ongoing DM call on another client; this device has never joined.
 pub fn existing_call_demo_state() -> State {
+	private_call_demo_state(false)
+}
+
+/// Synthetic incoming private call for testing the native notification.
+pub fn incoming_call_demo_state() -> State {
+	private_call_demo_state(true)
+}
+
+fn private_call_demo_state(incoming: bool) -> State {
 	let mut state = demo_state();
 	let _ = state.select(Id(22));
 	load_page(&mut state, None);
 	state.demo = false;
+	let ringing = if incoming {
+		state.user.iter().map(|user| user.id).collect()
+	} else {
+		Vec::new()
+	};
 	state.apply_voice(client_core::voice::Event::Call {
 		channel: Id(22),
-		ringing: Some(vec![]),
+		ringing: Some(ringing),
 		participants: None,
 		unavailable: false,
 	});
