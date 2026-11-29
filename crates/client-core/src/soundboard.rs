@@ -588,6 +588,7 @@ mod tests {
 				cosmetics: None,
 				id: Id(1),
 				name: "Owner".into(),
+				username: None,
 				avatar: None,
 				webhook: false,
 				kind: Default::default(),
