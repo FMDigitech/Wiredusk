@@ -1,5 +1,31 @@
 # Performance findings
 
+## Incoming call desktop notifications — November 29, 2026
+
+Compared `d10eb020` and `630d97f9` with Rust 1.99.1 on macOS 26.7.3 x86_64,
+Ryzen 9 5900X, 48 GiB RAM and Radeon RX 6900 XT (Metal). Both standard release
+packages were built with `cargo xtask package`, including voice. Bundle size is
+summed file bytes. ZIP size comes from `ditto -c -k --keepParent` on each app.
+
+| Metric | Baseline | Incoming call notification | Delta |
+| --- | ---: | ---: | ---: |
+| Release executable | 94,086,784 B | 94,066,096 B | −20,688 B (−0.02%) |
+| Signed app bundle | 101,975,402 B | 101,954,714 B | −20,688 B (−0.02%) |
+| ZIP distribution | 66,058,696 B | 66,052,734 B | −5,962 B (−0.01%) |
+| 100,000-message replay, median of five | 142.90 ms | 147.90 ms | +5.00 ms (+3.50%) |
+| Replay retained timeline, 500 records | 431,992–432,477 B | 431,992–432,477 B | 0 B |
+| Debug demo idle CPU, median | 0.0% | 0.0% | 0.0 percentage points |
+| Debug demo RSS, peak / last sample | 147,836 / 147,772 KiB | 167,452 / 146,168 KiB | +19,616 / −1,604 KiB |
+
+`cargo replay` built each executable. After a warmup, five direct runs per revision
+alternated order. Run ranges overlapped (138.78–197.20 ms and 140.98–151.56 ms).
+The replay workload covers message reduction. It does not measure time to show a call alert.
+The idle demo used `--features demo`, an 1120 × 760 light window at 1× and one run
+per revision. After startup, `ps` sampled app CPU and RSS once per second for 20 seconds.
+The changed run followed a test toggle of notification permission. Background builds were active.
+These debug samples exclude the OS notification service and are insufficient to establish a
+release CPU or memory change. Native alert latency and live Discord timing remain unmeasured.
+
 ## Voice connection ping
 
 Compared `5a11f95b` with the voice ping change using locked Rust 1.99.1 release builds
