@@ -1,9 +1,9 @@
 ---
-name: serein-delivery
-description: Implement and deliver Serein repository changes as pull requests, or as a local pass in !fast mode.
+name: wiredusk-delivery
+description: Implement and deliver Wiredusk repository changes as pull requests, or as a local pass in !fast mode.
 ---
 
-# Serein delivery
+# Wiredusk delivery
 
 Follow the delivery mode and authorization in [AGENTS.md](../../../AGENTS.md).
 Completion means the requested implementation, relevant verification and agreed delivery are done,

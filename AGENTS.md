@@ -27,7 +27,7 @@ for UI, `docs/discord-compatibility.md` for protocol, `docs/storage-policy.md` f
 
 Feature/fix requests authorize implementation and the ordinary tested PR workflow: task branch,
 local checks, synthetic screenshots and measurements when relevant, commit, push to `origin`,
-and create or update a PR. Follow `.agents/skills/serein-delivery/SKILL.md`. Reuse an open task
+and create or update a PR. Follow `.agents/skills/wiredusk-delivery/SKILL.md`. Reuse an open task
 PR. Mark complete implementations ready for review; only unfinished requested work belongs in draft.
 CI failures or unavailable evidence do not determine draft status. Report checks and limitations
 accurately. Never deploy, release or change repository permissions.
