@@ -621,6 +621,29 @@ fn kind_label(kind: u8) -> &'static str {
 	}
 }
 
+fn trailing_row_button(
+	ui: &mut egui::Ui,
+	row: egui::Rect,
+	lane: f32,
+	id_salt: (&'static str, Id, Slot),
+	icon: crate::icons::Icon,
+	label: &str,
+	enabled: bool,
+) -> egui::Response {
+	let mut child = ui.new_child(
+		egui::UiBuilder::new()
+			.id_salt(id_salt)
+			.max_rect(egui::Rect::from_center_size(
+				row.right_center() - egui::vec2(18.0 + lane, 0.0),
+				egui::Vec2::splat(28.0),
+			))
+			.layout(egui::Layout::left_to_right(egui::Align::Center)),
+	);
+	child
+		.add_enabled_ui(enabled, |ui| crate::icons::button(ui, icon, 28.0, label))
+		.inner
+}
+
 impl MessagingUi {
 	/// Draws the conversation or channel sidebar for the current server or Home, with its
 	/// categories, request groups and voice participants, and returns a channel to open.
@@ -1211,12 +1234,13 @@ impl MessagingUi {
 									label.size().x + 12.0
 								});
 							let request = slot == Slot::Request;
+							let close_dm = hovered
+								&& dm_list && channel.kind == 1
+								&& !request && external.is_none();
+							let right_action = external.is_some() || request || close_dm;
 							let trailing = badge_width
-								+ if external.is_some() || request {
-									30.0
-								} else {
-									0.0
-								} + channel_marks::trailing(access);
+								+ if right_action { 30.0 } else { 0.0 }
+								+ channel_marks::trailing(access);
 							let content = egui::Rect::from_min_max(
 								egui::pos2(highlight.left() + 8.0, row.top()),
 								egui::pos2(row.right() - 8.0 - trailing, row.bottom()),
@@ -1451,48 +1475,60 @@ impl MessagingUi {
 								show_name(&mut inner);
 							}
 							let lane = channel_marks::trailing(access);
-							if let Some(url) = &external {
-								let mut open = ui.new_child(
-									egui::UiBuilder::new()
-										.max_rect(egui::Rect::from_center_size(
-											row.right_center() - egui::vec2(18.0 + lane, 0.0),
-											egui::Vec2::splat(28.0),
-										))
-										.layout(egui::Layout::left_to_right(egui::Align::Center)),
-								);
-								if crate::icons::button(
-									&mut open,
+							let mut trailing_clicked = false;
+							if let Some(url) = &external
+								&& trailing_row_button(
+									ui,
+									row,
+									lane,
+									("external-channel", channel.id, slot),
 									crate::icons::Icon::External,
-									28.0,
 									&language.text("open-in-discord"),
+									true,
 								)
 								.clicked()
-								{
-									self.timeline.browser_opening = Some(url.clone());
-								}
+							{
+								trailing_clicked = true;
+								self.timeline.browser_opening = Some(url.clone());
 							}
-							if request {
-								let mut ignore = ui.new_child(
-									egui::UiBuilder::new()
-										.max_rect(egui::Rect::from_center_size(
-											row.right_center() - egui::vec2(18.0 + lane, 0.0),
-											egui::Vec2::splat(28.0),
-										))
-										.layout(egui::Layout::left_to_right(egui::Align::Center)),
-								);
-								if crate::icons::button(
-									&mut ignore,
+							if request
+								&& trailing_row_button(
+									ui,
+									row,
+									lane,
+									("ignore-request", channel.id, slot),
 									crate::icons::Icon::Close,
-									28.0,
 									&language.text("message-request-ignore-tooltip"),
+									true,
+								)
+								.clicked()
+							{
+								trailing_clicked = true;
+								self.user_action = Some(crate::user_menu::Action::MessageRequest {
+									channel: channel.id,
+									accept: false,
+								});
+							}
+							if close_dm {
+								let can_close = !state.user_action_pending()
+									&& (state.demo
+										|| (state.gateway_connected
+											&& state.auth
+												== client_core::auth::AuthState::Authenticated));
+								if trailing_row_button(
+									ui,
+									row,
+									lane,
+									("close-dm", channel.id, slot),
+									crate::icons::Icon::Close,
+									&crate::i18n::translate("user-menu-contents-close-dm"),
+									can_close,
 								)
 								.clicked()
 								{
+									trailing_clicked = true;
 									self.user_action =
-										Some(crate::user_menu::Action::MessageRequest {
-											channel: channel.id,
-											accept: false,
-										});
+										Some(crate::user_menu::Action::CloseDm(channel.id));
 								}
 							}
 							if let Some(label) = new_label {
@@ -1505,12 +1541,7 @@ impl MessagingUi {
 									ui,
 									row.right_center()
 										- egui::vec2(
-											20.0 + lane
-												+ if external.is_some() || request {
-													30.0
-												} else {
-													0.0
-												},
+											20.0 + lane + if right_action { 30.0 } else { 0.0 },
 											0.0,
 										),
 									count,
@@ -1597,11 +1628,12 @@ impl MessagingUi {
 							if enabled {
 								self.preload.conversation(&response, || Some(channel.id));
 							}
-							if enabled && response.clicked() {
+							if enabled && !trailing_clicked && response.clicked() {
 								selected = Some(channel.id);
 							}
 							if !enabled
-								&& response.clicked() && let Some(url) = external
+								&& !trailing_clicked && response.clicked()
+								&& let Some(url) = external
 							{
 								self.timeline.browser_opening = Some(url);
 							}
@@ -3292,5 +3324,128 @@ mod tests {
 				}
 			)]
 		));
+	}
+
+	#[test]
+	fn hovering_dm_row_offers_close_button_that_closes_without_selecting() {
+		fn find_text(shape: &egui::Shape, target: &str) -> Option<egui::Pos2> {
+			match shape {
+				egui::Shape::Text(text) if text.galley.job.text == target => {
+					Some(text.pos + egui::vec2(4.0, 4.0))
+				}
+				egui::Shape::Vec(children) => {
+					children.iter().find_map(|child| find_text(child, target))
+				}
+				_ => None,
+			}
+		}
+
+		let mut state = test_support::demo_state();
+		state.selected = None;
+		let dm = state
+			.channels
+			.iter()
+			.find(|c| c.guild.is_none() && c.kind == 1)
+			.expect("demo 1:1 DM")
+			.clone();
+		let mut view = MessagingUi {
+			guild: None,
+			..Default::default()
+		};
+		let ctx = egui::Context::default();
+		ctx.enable_accesskit();
+		design::apply(&ctx);
+
+		let mut close_center = None;
+		let output_idle = ctx.run_ui(
+			egui::RawInput {
+				screen_rect: Some(egui::Rect::from_min_size(
+					egui::Pos2::ZERO,
+					egui::vec2(280.0, 1600.0),
+				)),
+				events: vec![egui::Event::PointerMoved(egui::pos2(-10.0, -10.0))],
+				..Default::default()
+			},
+			|ui| {
+				view.channel_list(ui, &mut state);
+			},
+		);
+		let row_pos = output_idle
+			.shapes
+			.iter()
+			.find_map(|clipped| find_text(&clipped.shape, &dm.name))
+			.expect("DM row label rendered");
+		assert!(
+			output_idle
+				.platform_output
+				.accesskit_update
+				.as_ref()
+				.is_none_or(|update| {
+					!update.nodes.iter().any(|(_, node)| {
+						node.label().is_some_and(|label| label.contains("Close DM"))
+					})
+				})
+		);
+		output_idle.drop_without_applying_deltas();
+
+		// Hover the DM row.
+		let output_hover = ctx.run_ui(
+			egui::RawInput {
+				screen_rect: Some(egui::Rect::from_min_size(
+					egui::Pos2::ZERO,
+					egui::vec2(280.0, 1600.0),
+				)),
+				events: vec![egui::Event::PointerMoved(row_pos)],
+				..Default::default()
+			},
+			|ui| {
+				view.channel_list(ui, &mut state);
+			},
+		);
+		if let Some(update) = &output_hover.platform_output.accesskit_update {
+			for (_, node) in &update.nodes {
+				if node.label().is_some_and(|label| label == "Close DM")
+					&& let Some(bounds) = node.bounds()
+				{
+					close_center = Some(egui::pos2(
+						((bounds.x0 + bounds.x1) * 0.5) as f32,
+						((bounds.y0 + bounds.y1) * 0.5) as f32,
+					));
+				}
+			}
+		}
+		output_hover.drop_without_applying_deltas();
+		let close_pos = close_center.expect("hovering DM row exposes Close DM button");
+
+		let mut picked = None;
+		for pressed in [true, false] {
+			let output = ctx.run_ui(
+				egui::RawInput {
+					screen_rect: Some(egui::Rect::from_min_size(
+						egui::Pos2::ZERO,
+						egui::vec2(280.0, 1600.0),
+					)),
+					events: vec![
+						egui::Event::PointerMoved(close_pos),
+						egui::Event::PointerButton {
+							pos: close_pos,
+							button: egui::PointerButton::Primary,
+							pressed,
+							modifiers: egui::Modifiers::NONE,
+						},
+					],
+					..Default::default()
+				},
+				|ui| {
+					picked = view.channel_list(ui, &mut state);
+				},
+			);
+			output.drop_without_applying_deltas();
+		}
+		assert_eq!(picked, None, "clicking X must not select the DM row");
+		assert_eq!(
+			view.user_action,
+			Some(crate::user_menu::Action::CloseDm(dm.id))
+		);
 	}
 }

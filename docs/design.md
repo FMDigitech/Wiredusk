@@ -211,8 +211,9 @@ slot is unavailable.
 
 Incoming direct and group calls show a system notification while they ring. The notification
 shows the conversation name and offers **Answer** and **Decline**. Clicking the notification
-itself opens the conversation. The buttons may be inside the notification's options on macOS
-and depend on the notification service on Linux. System notifications, Do Not Disturb and
+itself opens the conversation. On macOS, incoming calls use a floating non-activating system
+banner so **Answer** and **Decline** appear directly without opening an options menu; on Linux
+button presentation depends on the notification service. System notifications, Do Not Disturb and
 conversation mutes control the banner. The incoming ringtone has its own sound toggle.
 
 Settings > Chat also offers an original native adaptation of Equicord's `noBlockedMessages`
