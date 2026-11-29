@@ -45,11 +45,11 @@ jobs:
       - name: Build
         run: nix build --print-build-logs --show-trace .#serein
       - name: Verify installed binary
-        run: test -x result/bin/serein
+        run: test -x result/bin/wiredusk
       - name: Verify bundled notices and corresponding source
         shell: bash
         run: |
-          docs=result/share/doc/serein
+          docs=result/share/doc/wiredusk
           for file in README.md LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md; do
             cmp "$file" "$docs/$file"
           done
@@ -73,5 +73,5 @@ jobs:
       - name: Verify macOS app bundle
         if: runner.os == 'macOS'
         run: |
-          test -x result/Applications/Wiredusk.app/Contents/MacOS/serein
+          test -x result/Applications/Wiredusk.app/Contents/MacOS/wiredusk
           plutil -lint result/Applications/Wiredusk.app/Contents/Info.plist

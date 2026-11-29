@@ -1211,8 +1211,14 @@ mod tests {
 		assert!(scan.completed_frame.is_some());
 	}
 
+	#[cfg(test)]
+	static PRIMARY_COLOR_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 	#[test]
 	fn cjk_fallback_checks_section_families_and_repaints_only_when_truncated() {
+		let _color_guard = PRIMARY_COLOR_TEST_LOCK
+			.lock()
+			.unwrap_or_else(|e| e.into_inner());
 		use std::time::Duration;
 
 		let ctx = Context::default();
@@ -1516,6 +1522,9 @@ mod tests {
 
 	#[test]
 	fn on_accent_faces_take_the_other_ramp_and_lay_out_like_their_sources() {
+		let _color_guard = PRIMARY_COLOR_TEST_LOCK
+			.lock()
+			.unwrap_or_else(|e| e.into_inner());
 		use egui::{Color32, epaint::FontColorTransferFunction};
 		struct Restore(Option<[u8; 3]>);
 		impl Drop for Restore {

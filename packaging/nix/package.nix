@@ -111,7 +111,7 @@ in
 
         cargoBuildFlags = [
             "--package"
-            "serein"
+            "wiredusk"
         ];
 
         nativeBuildInputs =
@@ -167,10 +167,10 @@ in
         # MPL-2.0 hpke-rs source ship with every binary.
         postInstall =
             ''
-                docs="$out/share/doc/serein"
+                docs="$out/share/doc/wiredusk"
             ''
             + lib.optionalString isDarwin ''
-                app="$out/Applications/Serein.app/Contents"
+                app="$out/Applications/Wiredusk.app/Contents"
                 docs="$app/Resources"
             ''
             + ''
@@ -189,7 +189,7 @@ in
                 install -Dm444 packaging/linux/serein.desktop \
                   $out/share/applications/cz.viceverse.serein.desktop
                 substituteInPlace $out/share/applications/cz.viceverse.serein.desktop \
-                  --replace-fail "Exec=serein" "Exec=$out/bin/serein"
+                  --replace-fail "Exec=serein" "Exec=$out/bin/wiredusk"
                 mkdir -p $out/share/icons
                 cp -R packaging/linux/hicolor $out/share/icons/
             ''
@@ -197,11 +197,11 @@ in
             # (privacy usage descriptions, identifier and icon) from the launched binary.
             + lib.optionalString isDarwin ''
                 install -Dm444 packaging/macos/Info.plist "$app/Info.plist"
-                install -Dm444 packaging/macos/Serein.icns "$app/Resources/Serein.icns"
+                install -Dm444 packaging/macos/Wiredusk.icns "$app/Resources/Wiredusk.icns"
                 mkdir -p "$app/MacOS" "$out/share/doc"
-                mv "$out/bin/serein" "$app/MacOS/serein"
-                ln -s "$app/MacOS/serein" "$out/bin/serein"
-                ln -s "$app/Resources" "$out/share/doc/serein"
+                mv "$out/bin/wiredusk" "$app/MacOS/wiredusk"
+                ln -s "$app/MacOS/wiredusk" "$out/bin/wiredusk"
+                ln -s "$app/Resources" "$out/share/doc/wiredusk"
             '';
 
         meta = {
@@ -212,7 +212,7 @@ in
                 asl20
             ];
             platforms = lib.platforms.linux ++ lib.platforms.darwin;
-            mainProgram = "serein";
+            mainProgram = "wiredusk";
             maintainers = with lib.maintainers; [
                 myamusashi
             ];

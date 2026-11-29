@@ -1,9 +1,9 @@
 #!/bin/sh
-# Check an ARM64 Serein executable from a macOS release build (requires macOS nm).
+# Check an ARM64 Wiredusk executable from a macOS release build (requires macOS nm).
 set -eu
 
 if [ "$#" -ne 1 ]; then
-	printf 'Usage: %s path/to/Serein.app/Contents/MacOS/serein\n' "$0" >&2
+	printf 'Usage: %s path/to/Wiredusk.app/Contents/MacOS/wiredusk\n' "$0" >&2
 	exit 2
 fi
 
