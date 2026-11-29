@@ -4213,6 +4213,9 @@ video-show-player-unmute = 음소거 해제
 voice-call-bar-call-in-progress = 통화 진행 중
 # Context: call_bar
 voice-call-bar-incoming-call = 전화가 왔어요…
+voice-incoming-notification-private-call = 비공개 통화
+voice-incoming-notification-answer = 받기
+voice-incoming-notification-decline = 거절
 # Context: call_bar
 voice-call-bar-join-call = 통화 참가
 # Context: call_bar

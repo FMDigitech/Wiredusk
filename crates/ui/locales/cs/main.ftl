@@ -4182,6 +4182,9 @@ video-show-player-video-volume = Hlasitost videa
 voice-call-bar-call-in-progress = Probíhá hovor
 # Context: call_bar
 voice-call-bar-incoming-call = Příchozí hovor…
+voice-incoming-notification-private-call = Soukromý hovor
+voice-incoming-notification-answer = Přijmout
+voice-incoming-notification-decline = Odmítnout
 # Context: call_bar
 voice-call-bar-join-call = Připojte se k hovoru
 # Context: call_bar

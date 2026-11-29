@@ -4274,6 +4274,9 @@ video-show-player-unmute = Bật tiếng
 voice-call-bar-call-in-progress = Cuộc gọi đang diễn ra
 # Context: call_bar
 voice-call-bar-incoming-call = Cuộc gọi đến…
+voice-incoming-notification-private-call = Cuộc gọi riêng
+voice-incoming-notification-answer = Trả lời
+voice-incoming-notification-decline = Từ chối
 # Context: call_bar
 voice-call-bar-join-call = Tham gia cuộc gọi
 # Context: call_bar

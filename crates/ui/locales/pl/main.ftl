@@ -4152,6 +4152,9 @@ video-show-player-video-volume = Głośność wideo
 voice-call-bar-call-in-progress = Trwa połączenie
 # Context: call_bar
 voice-call-bar-incoming-call = Połączenie przychodzące…
+voice-incoming-notification-private-call = Połączenie prywatne
+voice-incoming-notification-answer = Odbierz
+voice-incoming-notification-decline = Odrzuć
 # Context: call_bar
 voice-call-bar-join-call = Dołącz do rozmowy
 # Context: call_bar

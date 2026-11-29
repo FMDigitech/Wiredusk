@@ -4153,6 +4153,9 @@ video-show-player-video-volume = Громкость видео
 voice-call-bar-call-in-progress = Звонок в процессе
 # Context: call_bar
 voice-call-bar-incoming-call = Входящий звонок…
+voice-incoming-notification-private-call = Личный звонок
+voice-incoming-notification-answer = Ответить
+voice-incoming-notification-decline = Отклонить
 # Context: call_bar
 voice-call-bar-join-call = Присоединиться к звонку
 # Context: call_bar

@@ -4149,6 +4149,9 @@ video-show-player-video-volume = Volumen de vídeo
 voice-call-bar-call-in-progress = Llamada en curso
 # Context: call_bar
 voice-call-bar-incoming-call = Llamada entrante…
+voice-incoming-notification-private-call = Llamada privada
+voice-incoming-notification-answer = Contestar
+voice-incoming-notification-decline = Rechazar
 # Context: call_bar
 voice-call-bar-join-call = Unirse a la llamada
 # Context: call_bar
