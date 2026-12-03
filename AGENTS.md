@@ -64,6 +64,27 @@ a quick read of the code would not. Prefer extending an existing test over addin
   the same branch.
 - Delete tests in those categories when you touch them instead of updating them.
 
+## Graphify and session memory
+
+- Start every Wiredusk task at the repository root. Check `git status --short --branch` and
+  `git log -5 --oneline`. Use `git log -3 --name-status -- <relevant paths>` to find recent
+  committed changes in the task area. Review relevant staged and unstaged diffs and read the
+  recently changed files, including relevant untracked files.
+- Run `graphify query "<task topic>"` when `graphify-out/graph.json` exists. Read the latest
+  relevant entries under `graphify-out/memory/` and consult `graphify-out/GRAPH_REPORT.md` as
+  needed. Use the graph and memory to locate context. Verify claims against current files and
+  diffs before relying on them. If the CLI or graph is unavailable, record the limitation and
+  proceed using the checkout and any existing memory entries.
+- Before closing a task, refresh Graphify for repository files changed during the task. Run
+  `graphify update .` for code changes and use Graphify's semantic update workflow for changed
+  documentation or assets when relevant. Check `graphify check-update .` for pending coverage
+  and report any refresh that remains pending.
+- Save one concise, verified handoff per substantive task with
+  `graphify save-result --type query --question "<task>" --answer "<change, evidence, checks, and open work>"`.
+  Include relevant repo-relative paths and the local commit ID when available. Read and write
+  memory locally under the ignored `graphify-out/` directory. Keep credentials, private account
+  content, and raw logs out of the graph and memory.
+
 ## Repository map
 
 - `crates/model`, `discord-protocol`: entities and bounded wire parsing.
