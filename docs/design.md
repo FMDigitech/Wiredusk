@@ -16,10 +16,13 @@ preferences start with the profile and server member panes closed. The header
 avatar opens the profile popout. The profile button opens the full profile at narrow widths. The
 account and settings remain in the navigation footer.
 
-An audio-only one-to-one call uses a compact strip above the transcript. The
-strip keeps the call reachable while browsing other conversations. The dedicated
-voice room and stages for group calls, video and screen sharing still provide
-their participant and media views.
+Calls follow Discord's layout by default: the call panel sits above the account at
+the bottom left, the account row keeps mute and deafen, and a direct-message call
+shows its stage above the transcript. The Layout setting "Show the call bar above
+the chat" switches to a compact strip that keeps an audio-only one-to-one call
+reachable while browsing; the side panel is then optional. The dedicated voice room
+and stages for group calls, video and screen sharing provide their participant and
+media views in both.
 
 ## Theme tokens and presets
 
