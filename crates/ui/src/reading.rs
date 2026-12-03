@@ -107,10 +107,20 @@ impl MessagingUi {
 				design::card_divider(ui);
 				design::switch(
 					ui,
-					"reading-layout-settings-show-voice-panel",
-					Some("reading-layout-settings-show-voice-panel-description"),
-					&mut value.voice_panel,
+					"reading-layout-settings-show-call-bar",
+					Some("reading-layout-settings-show-call-bar-description"),
+					&mut value.call_strip,
 				);
+				// Without the bar the panel is the call's only home, so there is no choice.
+				if value.call_strip {
+					design::card_divider(ui);
+					design::switch(
+						ui,
+						"reading-layout-settings-show-voice-panel",
+						Some("reading-layout-settings-show-voice-panel-description"),
+						&mut value.voice_panel,
+					);
+				}
 			}
 		});
 		if reset {
@@ -120,6 +130,7 @@ impl MessagingUi {
 			value.show_members = defaults.show_members;
 			value.show_members_dms = defaults.show_members_dms;
 			value.voice_panel = defaults.voice_panel;
+			value.call_strip = defaults.call_strip;
 			self.reading_save_requested = true;
 		}
 		self.reading_save_notice(ui, demo);
@@ -398,6 +409,7 @@ mod tests {
 			hide_media_links: true,
 			confirm_external_links: true,
 			voice_panel: false,
+			call_strip: false,
 		};
 		view.apply_reading_preferences(&ctx, custom);
 		for _ in 0..3 {

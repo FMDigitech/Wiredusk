@@ -5329,3 +5329,5 @@ timeline-folded-ignored-messages = 무시한 메시지 { $count }개
 timeline-folded-messages-show = 메시지 보기
 # Context: folded_messages
 timeline-folded-messages-hide = 메시지 숨기기
+reading-layout-settings-show-call-bar = 채팅 위에 통화 막대 표시
+reading-layout-settings-show-call-bar-description = 진행 중인 통화를 대화 위의 막대에 표시합니다. 끄면 Discord처럼 왼쪽 아래의 통화 패널을 사용합니다.

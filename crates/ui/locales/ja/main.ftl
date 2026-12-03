@@ -5293,3 +5293,5 @@ posta-show-servers = サーバー一覧を表示
 hide-member-list = メンバーリストを非表示
 reading-layout-settings-show-voice-panel = ボイス接続パネルを表示
 reading-layout-settings-show-voice-panel-description = Discord と同じように、左下のアカウントの上にも通話パネルを表示します。
+reading-layout-settings-show-call-bar = チャットの上に通話バーを表示
+reading-layout-settings-show-call-bar-description = 通話中の操作を会話の上のバーに表示します。オフにすると Discord と同じく左下の通話パネルを使います。

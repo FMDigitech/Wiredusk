@@ -2931,8 +2931,8 @@ impl MessagingUi {
 					self.reconnecting_banner(ui, first);
 					divider(ui);
 				}
-				// Posta keeps the call bar above the chat; this panel is an opt-in extra there.
-				if in_call && (!posta::ENABLED || self.reading_preferences.voice_panel) {
+				// With the call bar above the chat, this panel is an opt-in extra.
+				if in_call && (!self.shows_call_strip() || self.reading_preferences.voice_panel) {
 					if self.voice_stream_section(ui, state) {
 						divider(ui);
 					}
@@ -3004,7 +3004,7 @@ impl MessagingUi {
 										self.mute_toggle_with_settings(ui, state, commands, true);
 										ui.add_space(4.0);
 										self.mute_toggle_with_settings(ui, state, commands, false);
-									} else if !in_call {
+									} else if !in_call || !self.shows_call_strip() {
 										self.mute_toggle(ui, state, commands, true, 26.0);
 										self.mute_toggle(ui, state, commands, false, 26.0);
 									}
@@ -3576,10 +3576,10 @@ impl MessagingUi {
 						.as_ref()
 						.is_some_and(|c| c.guild.is_none() && matches!(c.kind, 1 | 3))
 				}) {
-					if !posta::ENABLED || state.voice.active.is_none() {
+					if !self.shows_call_strip() || state.voice.active.is_none() {
 						self.voice_settings(ui, state.demo, state.voice.active.is_some());
 					}
-					if !posta::ENABLED
+					if !self.shows_call_strip()
 						|| state
 							.voice
 							.active
@@ -6493,7 +6493,7 @@ impl MessagingUi {
 					self.forum.leave();
 				}
 				if state.selected.is_none() && self.guild.is_none() {
-					if posta::ENABLED {
+					if self.shows_call_strip() {
 						self.posta_call_strip(ui, state, &mut commands, false);
 					}
 					self.call_bar(ui, state, &mut commands, None);
@@ -6514,7 +6514,7 @@ impl MessagingUi {
 						&mut commands,
 					);
 				}
-				if posta::ENABLED {
+				if self.shows_call_strip() {
 					let guild_stage =
 						selected_voice && (!self.voice_chat_open || ui.available_width() >= 720.0);
 					self.posta_call_strip(ui, state, &mut commands, guild_stage);

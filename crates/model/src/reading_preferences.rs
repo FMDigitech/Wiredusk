@@ -46,9 +46,11 @@ pub struct ReadingPreferences {
 	pub scroll_speed_percent: u16,
 	pub hide_media_links: bool,
 	pub confirm_external_links: bool,
-	/// Posta only: the "Voice Connected" panel above the account card, as in Discord. The
-	/// call bar above the chat is always shown; this panel is opt-in.
+	/// Posta only: with the call bar on, also show the "Voice Connected" panel. Without the
+	/// bar that panel is always shown.
 	pub voice_panel: bool,
+	/// Posta only: the call bar above the chat. Off keeps Discord's call layout.
+	pub call_strip: bool,
 }
 impl Default for ReadingPreferences {
 	fn default() -> Self {
@@ -66,6 +68,7 @@ impl Default for ReadingPreferences {
 			hide_media_links: true,
 			confirm_external_links: true,
 			voice_panel: false,
+			call_strip: false,
 		}
 	}
 }

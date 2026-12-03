@@ -5387,3 +5387,5 @@ timeline-folded-messages-hide =
         [one] Hide message
        *[other] Hide messages
     }
+reading-layout-settings-show-call-bar = Show the call bar above the chat
+reading-layout-settings-show-call-bar-description = Keep the running call in a bar above the conversation. Off uses the Discord layout: call panel at the bottom left.

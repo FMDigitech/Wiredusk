@@ -5003,3 +5003,5 @@ timeline-folded-messages-hide =
         [one] Nascondi messaggio
        *[other] Nascondi messaggi
     }
+reading-layout-settings-show-call-bar = Mostra la barra della chiamata sopra la chat
+reading-layout-settings-show-call-bar-description = Tieni la chiamata in corso in una barra sopra la conversazione. Disattivata, usa il layout di Discord: riquadro in basso a sinistra.

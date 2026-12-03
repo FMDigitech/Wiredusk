@@ -4350,10 +4350,15 @@ impl MessagingUi {
 			.filter(|call| call.guild.is_none() && Some(call.channel) == state.selected)
 			.map(|call| call.channel)
 			.filter(|channel| {
-				!crate::posta::ENABLED
+				!self.shows_call_strip()
 					|| state.is_group_dm(*channel)
 					|| self.stage_shows_video(state, *channel)
 			})
+	}
+
+	/// Whether calls use the bar above the chat instead of Discord's layout.
+	pub(super) fn shows_call_strip(&self) -> bool {
+		crate::posta::ENABLED && self.reading_preferences.call_strip
 	}
 
 	/// Keeps the call reachable while reading a conversation, without drawing another stage.

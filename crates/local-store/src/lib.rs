@@ -740,6 +740,14 @@ impl LocalStore {
 		if !has_voice_panel {
 			transaction.execute_batch("ALTER TABLE reading_preferences ADD COLUMN voice_panel INTEGER NOT NULL DEFAULT 0 CHECK(typeof(voice_panel)='integer' AND voice_panel IN (0,1));")?;
 		}
+		let has_call_strip: bool = transaction.query_row(
+			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('reading_preferences') WHERE name='call_strip')",
+			[],
+			|row| row.get(0),
+		)?;
+		if !has_call_strip {
+			transaction.execute_batch("ALTER TABLE reading_preferences ADD COLUMN call_strip INTEGER NOT NULL DEFAULT 0 CHECK(typeof(call_strip)='integer' AND call_strip IN (0,1));")?;
+		}
 		let has_author_roles: bool = transaction.query_row(
 			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='author_roles')",
 			[],
@@ -889,7 +897,7 @@ impl LocalStore {
 		let stored = self
 			.0
 			.query_row(
-				"SELECT zoom_percent,sidebar_width,show_members,animate_gifs,hide_media_links,confirm_external_links,smooth_scrolling,scroll_speed_percent,show_members_dms,compact_messages,double_click_reaction,double_click_reaction_enabled,voice_panel FROM reading_preferences WHERE singleton=1",
+				"SELECT zoom_percent,sidebar_width,show_members,animate_gifs,hide_media_links,confirm_external_links,smooth_scrolling,scroll_speed_percent,show_members_dms,compact_messages,double_click_reaction,double_click_reaction_enabled,voice_panel,call_strip FROM reading_preferences WHERE singleton=1",
 				[],
 				|row| {
 					Ok(match (
@@ -906,6 +914,7 @@ impl LocalStore {
 						row.get_ref(10)?,
 						row.get_ref(11)?,
 						row.get_ref(12)?,
+						row.get_ref(13)?,
 					) {
 						(
 							ValueRef::Integer(zoom @ 50..=150),
@@ -921,6 +930,7 @@ impl LocalStore {
 							ValueRef::Integer(double_click_reaction @ 0..=5),
 							ValueRef::Integer(double_click_enabled @ 0..=1),
 							ValueRef::Integer(voice_panel @ 0..=1),
+							ValueRef::Integer(call_strip @ 0..=1),
 						) => Some(ReadingPreferences {
 							zoom_percent: zoom as u16,
 							sidebar_width: width as u16,
@@ -935,6 +945,7 @@ impl LocalStore {
 							smooth_scrolling: smooth_scrolling == 1,
 							scroll_speed_percent: scroll_speed_percent as u16,
 							voice_panel: voice_panel == 1,
+							call_strip: call_strip == 1,
 						}),
 						_ => None,
 					})
@@ -956,10 +967,10 @@ impl LocalStore {
 			self.0
 				.execute("DELETE FROM reading_preferences WHERE singleton=1", [])?;
 		} else {
-			self.0.execute("INSERT INTO reading_preferences(singleton,zoom_percent,sidebar_width,show_members,animate_gifs,hide_media_links,confirm_external_links,smooth_scrolling,scroll_speed_percent,show_members_dms,compact_messages,double_click_reaction,double_click_reaction_enabled,voice_panel)
-				VALUES(1,?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13) ON CONFLICT(singleton) DO UPDATE SET
-				zoom_percent=excluded.zoom_percent,sidebar_width=excluded.sidebar_width,show_members=excluded.show_members,animate_gifs=excluded.animate_gifs,hide_media_links=excluded.hide_media_links,confirm_external_links=excluded.confirm_external_links,smooth_scrolling=excluded.smooth_scrolling,scroll_speed_percent=excluded.scroll_speed_percent,show_members_dms=excluded.show_members_dms,compact_messages=excluded.compact_messages,double_click_reaction=excluded.double_click_reaction,double_click_reaction_enabled=excluded.double_click_reaction_enabled,voice_panel=excluded.voice_panel",
-				params![preferences.zoom_percent, preferences.sidebar_width, preferences.show_members, preferences.animate_gifs, preferences.hide_media_links, preferences.confirm_external_links, preferences.smooth_scrolling, preferences.scroll_speed_percent, preferences.show_members_dms, preferences.compact_messages, preferences.double_click_reaction, preferences.double_click_reaction_enabled, preferences.voice_panel])?;
+			self.0.execute("INSERT INTO reading_preferences(singleton,zoom_percent,sidebar_width,show_members,animate_gifs,hide_media_links,confirm_external_links,smooth_scrolling,scroll_speed_percent,show_members_dms,compact_messages,double_click_reaction,double_click_reaction_enabled,voice_panel,call_strip)
+				VALUES(1,?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14) ON CONFLICT(singleton) DO UPDATE SET
+				zoom_percent=excluded.zoom_percent,sidebar_width=excluded.sidebar_width,show_members=excluded.show_members,animate_gifs=excluded.animate_gifs,hide_media_links=excluded.hide_media_links,confirm_external_links=excluded.confirm_external_links,smooth_scrolling=excluded.smooth_scrolling,scroll_speed_percent=excluded.scroll_speed_percent,show_members_dms=excluded.show_members_dms,compact_messages=excluded.compact_messages,double_click_reaction=excluded.double_click_reaction,double_click_reaction_enabled=excluded.double_click_reaction_enabled,voice_panel=excluded.voice_panel,call_strip=excluded.call_strip",
+				params![preferences.zoom_percent, preferences.sidebar_width, preferences.show_members, preferences.animate_gifs, preferences.hide_media_links, preferences.confirm_external_links, preferences.smooth_scrolling, preferences.scroll_speed_percent, preferences.show_members_dms, preferences.compact_messages, preferences.double_click_reaction, preferences.double_click_reaction_enabled, preferences.voice_panel, preferences.call_strip])?;
 		}
 		Ok(())
 	}
@@ -2705,6 +2716,7 @@ mod tests {
 			hide_media_links: true,
 			confirm_external_links: true,
 			voice_panel: false,
+			call_strip: false,
 		};
 		for (name, legacy, expected_kind, expected_markers, expected_preferences) in [
 			(
@@ -3064,6 +3076,7 @@ mod tests {
 			hide_media_links: true,
 			confirm_external_links: true,
 			voice_panel: false,
+			call_strip: false,
 		};
 		store.save_reading_preferences(preferences).unwrap();
 		drop(store);
@@ -3087,6 +3100,7 @@ mod tests {
 				hide_media_links: true,
 				confirm_external_links: true,
 				voice_panel: false,
+				call_strip: false,
 			},
 		] {
 			assert_eq!(
@@ -3281,6 +3295,7 @@ mod tests {
 			hide_media_links: false,
 			confirm_external_links: false,
 			voice_panel: false,
+			call_strip: false,
 			smooth_scrolling: false,
 			compact_messages: true,
 			double_click_reaction_enabled: false,
@@ -3367,6 +3382,7 @@ mod tests {
 					hide_media_links: true,
 					confirm_external_links: true,
 					voice_panel: show_members,
+					call_strip: !show_members,
 				};
 				store.save_reading_preferences(preferences).unwrap();
 				assert_eq!(store.reading_preferences().unwrap(), preferences);
@@ -3397,6 +3413,7 @@ mod tests {
 					hide_media_links: true,
 					confirm_external_links: true,
 					voice_panel: false,
+					call_strip: false,
 				}),
 				Err(StoreError::Capacity)
 			);
@@ -3418,6 +3435,7 @@ mod tests {
 				hide_media_links: true,
 				confirm_external_links: true,
 				voice_panel: false,
+				call_strip: false,
 			}),
 			Err(StoreError::Unavailable)
 		);

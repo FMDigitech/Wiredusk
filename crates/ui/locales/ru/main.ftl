@@ -5354,3 +5354,5 @@ posta-show-servers = Показать список серверов
 hide-member-list = Скрыть список участников
 reading-layout-settings-show-voice-panel = Показывать панель голосового подключения
 reading-layout-settings-show-voice-panel-description = Показывать панель звонка также над вашей учётной записью слева внизу, как в Discord.
+reading-layout-settings-show-call-bar = Показывать панель звонка над чатом
+reading-layout-settings-show-call-bar-description = Показывать текущий звонок в панели над перепиской. Если выключено, используется расположение Discord: панель звонка слева внизу.

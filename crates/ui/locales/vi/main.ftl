@@ -5365,3 +5365,5 @@ timeline-folded-ignored-messages = { $count } tin nhắn bị bỏ qua
 timeline-folded-messages-show = Hiện tin nhắn
 # Context: folded_messages
 timeline-folded-messages-hide = Ẩn tin nhắn
+reading-layout-settings-show-call-bar = Hiện thanh cuộc gọi phía trên cuộc trò chuyện
+reading-layout-settings-show-call-bar-description = Giữ cuộc gọi đang diễn ra trên một thanh phía trên cuộc trò chuyện. Khi tắt, dùng bố cục của Discord: bảng cuộc gọi ở góc dưới bên trái.
