@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/FMDigitech/Wiredusk/releases"><img src="https://img.shields.io/github/v/release/FMDigitech/Wiredusk?label=release&color=7C3AED" alt="GitHub Release" /></a>
-  <a href="Cargo.toml"><img src="https://img.shields.io/badge/rust-1.99.1_pinned-5630A4.svg?logo=rust" alt="Rust 1.99.1 Pinned" /></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/rust-1.100.1_pinned-5630A4.svg?logo=rust" alt="Rust 1.100.1 Pinned" /></a>
   <a href="crates/ui"><img src="https://img.shields.io/badge/ui-egui%20%2F%20wgpu-7C3AED.svg" alt="UI egui/wgpu" /></a>
   <a href="docs/platform-support.md"><img src="https://img.shields.io/badge/platform-macOS%20Intel%20%7C%20Apple%20Silicon-C4B1FF.svg" alt="Platform Support" /></a>
   <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-green.svg" alt="License: MIT or Apache-2.0" /></a>
@@ -124,7 +124,7 @@ echo 'net-im/serein ~amd64' | sudo tee /etc/portage/package.accept_keywords/sere
 sudo emerge --ask net-im/serein
 ```
 
-Use `net-im/serein-bin` in the keyword file and emerge command to install the prebuilt binary instead. The source ebuild requires Rust 1.99 or newer. The binary ebuild targets amd64 systems with glibc 2.43 or newer. The two ebuilds install the same files, so choose one.
+Use `net-im/serein-bin` in the keyword file and emerge command to install the prebuilt binary instead. The source ebuild requires Rust 1.100 or newer. The binary ebuild targets amd64 systems with glibc 2.43 or newer. The two ebuilds install the same files, so choose one.
 
 #### 4. Nix (flake)
 
@@ -329,7 +329,7 @@ Download `serein-<version>-macOS-ARM64.zip` from [Releases](https://github.com/V
 ## Quick Start
 
 ### Prerequisites
-Rust **1.99.1** is pinned. Ensure you have the standard C/C++ toolchain, CMake, Git and libclang installed for your platform (the bundled BoringSSL TLS library is built from source):
+Rust **1.100.1** is pinned. Ensure you have the standard C/C++ toolchain, CMake, Git and libclang installed for your platform (the bundled BoringSSL TLS library is built from source):
 - **macOS:** Xcode command-line tools (`xcode-select --install`)
 - **Linux:** GCC/Clang, ALSA development headers, `pkg-config`, GTK 4, WebKitGTK 6.0, fontconfig, and Vulkan drivers (see [Platform Support](docs/platform-support.md))
 - **Windows:** Visual Studio C++ build tools and WebView2 Runtime

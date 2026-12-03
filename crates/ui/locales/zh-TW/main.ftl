@@ -86,7 +86,6 @@ posta-conversations = 對話
 posta-call = 通話
 posta-call-failed = 通話失敗
 posta-call-connecting = 正在連線…
-
 direct-messages = 私訊
 find-conversation = 尋找對話
 find-conversation-tooltip = 搜尋已載入的對話（Ctrl/Cmd+K）
@@ -99,6 +98,12 @@ your-account = 你的帳號
 reconnecting = 重新連線中…
 hide-chat = 隱藏聊天
 show-chat = 顯示聊天
+guild-folders-mentions-above = 跳至上方的未讀提及
+guild-folders-mentions-below = 跳至下方的未讀提及
+settings-text-sizes = 文字大小
+settings-text-size-chat = 聊天訊息
+settings-text-size-channels = 頻道清單
+settings-text-size-members = 成員清單
 search-conversation = 搜尋這個對話
 show-member-list = 顯示成員清單
 pinned-messages = 釘選的訊息
@@ -956,6 +961,12 @@ extensions-ui-card-body-finish-removing-this-extension-and-its-local-data = 完�
 # Context: card_body
 extensions-ui-card-body-open-tool = 開啟工具
 # Context: card_body
+extensions-ui-card-body-ungrouped = 不分組顯示項目
+# Context: card_body
+extensions-ui-card-body-ungrouped-hint = 將此擴充功能的項目直接放在選單、訊息工具列和輸入列中，而不是放在 Extensions 或 Tools 中它的名稱下。
+# Context: settings
+extensions-ui-plugin-bar-left = 擴充功能按鈕放在輸入列左側
+# Context: card_body
 extensions-ui-card-body-plugin = 擴充功能
 # Context: card_body
 extensions-ui-card-body-remove = 移除
@@ -971,8 +982,6 @@ extensions-ui-card-body-update = 更新
 extensions-ui-composer-menu-tools = 工具
 # Context: consent_modal
 extensions-ui-consent-modal-allow-every-listed-permission-to-continue = 要全部允許下列權限才能繼續。
-# Context: consent_modal
-extensions-ui-consent-modal-allow-this-extension-to = 允許這個擴充功能
 # Context: consent_modal
 extensions-ui-consent-modal-by = 作者
 # Context: consent_modal
@@ -1001,15 +1010,6 @@ extensions-ui-consent-modal-view-source = 檢視原始碼
 extensions-ui-preview-image-preview = 預覽
 # Context: preview_image
 extensions-ui-preview-image-view-preview = 檢視預覽
-# Context: preview_modal
-extensions-ui-preview-modal-close-preview = 關閉預覽
-# Context: preview_modal
-extensions-ui-preview-modal-creator-preview = 作者預覽
-# Context: preview_modal
-extensions-ui-preview-modal-example-deleted-message-appearance = 訊息被刪除的範例外觀
-# Context: preview_modal
-extensions-ui-preview-modal-selecting-artwork-sends-it-as-an-image-attachment = 選圖後會以圖片附件送出。
-extensions-ui-preview-modal-unavailable-artwork-falls-back-to-images = 無法使用的表情符號與貼圖會改用圖片附件。
 # Context: settings
 extensions-ui-settings-no-extensions-yet = 還沒有擴充功能
 # Context: settings
@@ -1050,8 +1050,6 @@ extensions-ui-theme-preview-bar-theme-preview = 主題預覽
 extensions-ui-toolbar-checking-for-packages-and-updates = 正在檢查套件與更新
 # Context: toolbar
 extensions-ui-toolbar-clear-search = 清除搜尋
-# Context: toolbar
-extensions-ui-toolbar-dismiss = 忽略
 # Context: toolbar
 extensions-ui-toolbar-import-theme = 匯入主題…
 # Context: toolbar
@@ -2107,8 +2105,6 @@ profile-edit-show-you-have-unsaved-changes = 你有尚未儲存的變更。
 profiles-activity-card-activity-options = 活動選項
 # Context: activity_card
 profiles-activity-card-copy-activity = 複製活動
-# Context: activity_card
-profiles-activity-card-listening-to-spotify = 正在聆聽 Spotify
 # Context: activity_row
 profiles-activity-row-show = 顯示
 # Context: activity_verb
@@ -3067,6 +3063,7 @@ server-menu-header-reconnect-to-manage-this-server = 請重新連線以管理這
 server-menu-header-server-menu = 伺服器選單
 # Context: leave_item
 server-menu-leave-item-leave-server = 離開伺服器
+server-menu-copy-id-item-copy-server-id = 複製伺服器 ID
 # Context: read_item
 server-menu-read-item-mark-as-read = 標為已讀
 # Context: all_read_item
@@ -3146,6 +3143,7 @@ server-roles-list-default-permissions-everyone-applies-to-all-server-members = �
     @everyone · 套用於所有伺服器成員
 # Context: list
 server-roles-list-delete-role = 刪除身分組
+server-roles-list-copy-role-id = 複製身分組 ID
 # Context: list
 server-roles-list-edit-role = 編輯身分組
 # Context: list
@@ -4927,6 +4925,14 @@ text-menu-cut = 剪下
 text-menu-copy = 複製
 text-menu-paste = 貼上
 text-menu-select-all = 全選
+# Context: text_menu
+spelling-no-suggestions = 沒有拼字建議
+# Context: text_menu
+spelling-add-to-dictionary = 新增至字典
+# Context: text_menu
+spelling-check-spelling = 拼字檢查
+# Context: text_menu
+spelling-languages = 語言
 # Context: media_box
 forum-composer-attached-files = 已附加 { $count } 個檔案
 forum-composer-remove-file = 移除 { $file }
@@ -5064,3 +5070,22 @@ group-create-subtitle = 選擇朋友，與此人一起建立群組。
 group-create-call-subtitle = 選擇要新增的朋友。通話會移到新群組並呼叫所有人。
 group-create-confirm = 建立群組
 group-create-friends-only = 只有朋友可以加入群組。
+server-privacy-title = 隱私設定
+server-privacy-dms = 私人訊息
+server-privacy-dms-detail = 允許此伺服器中的其他成員傳送私人訊息給你
+server-privacy-requests = 訊息請求
+server-privacy-requests-detail = 過濾來自你可能不認識的伺服器成員的訊息。
+server-privacy-activity = 分享我的活動
+server-privacy-activity-detail = 分享我使用的遊戲和已連結應用程式的活動資訊，包括我何時以及如何參與。
+server-privacy-joining = 加入活動
+server-privacy-joining-detail = 允許使用者在此伺服器中加入你的活動。
+server-privacy-done = 完成
+
+# Context: folded_messages
+timeline-folded-blocked-messages = { $count } 則已封鎖的訊息
+# Context: folded_messages
+timeline-folded-ignored-messages = { $count } 則已忽略的訊息
+# Context: folded_messages
+timeline-folded-messages-show = 顯示訊息
+# Context: folded_messages
+timeline-folded-messages-hide = 隱藏訊息

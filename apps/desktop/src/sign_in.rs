@@ -153,7 +153,9 @@ impl Desktop {
 				.retain(|saved| Some(saved.id) != old_account);
 		}
 		if let Err(error) = extension_logout {
-			self.messaging.extensions.status = error;
+			self.messaging
+				.extensions
+				.notify(ui::design::Level::Error, error);
 			self.cache_error = true;
 			self.cache_status = "Extension account data removal could not be queued";
 		}
@@ -432,18 +434,15 @@ impl Desktop {
 						);
 					}
 					ui.add_space(24.0);
+					let label =
+						ui::i18n::translate("main-restoring-screen-use-a-different-account");
+					let width = ui::design::secondary_button_width(ui, &label, 220.0)
+						.min(ui.available_width());
 					ui.allocate_ui_with_layout(
-						egui::vec2(220.0, 0.0),
+						egui::vec2(width, 0.0),
 						egui::Layout::top_down(egui::Align::Center),
 						|ui| {
-							if ui::design::secondary_button(
-								ui,
-								&ui::i18n::translate(
-									"main-restoring-screen-use-a-different-account",
-								),
-							)
-							.clicked()
-							{
+							if ui::design::secondary_button(ui, &label).clicked() {
 								if let Some(store) = &mut self.store {
 									store.cancel_load();
 								}
@@ -554,8 +553,8 @@ impl Desktop {
 						ui.add_space(((ui.available_height() - form) * 0.42).max(16.0));
 						// The QR code sits beside the form when the window has room for both.
 						let wide = self.sign_in_shows_form()
-							&& self.native.wide() && ui.available_width()
-							>= SIGN_IN_WIDE + 32.0;
+							&& self.native.wide()
+							&& ui.available_width() >= SIGN_IN_WIDE + 32.0;
 						let width = if wide {
 							SIGN_IN_WIDE
 						} else if self.sign_in_shows_form() {

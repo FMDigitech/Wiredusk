@@ -162,7 +162,8 @@ mod tests {
 			assert!(
 				wiredusk_extension_sdk::serde_json::to_vec(&output)
 					.unwrap()
-					.len() < 8192
+					.len()
+					< 8192
 			);
 		}
 		for storage in [

@@ -86,7 +86,6 @@ posta-conversations = Unterhaltungen
 posta-call = Anrufen
 posta-call-failed = Anruf fehlgeschlagen
 posta-call-connecting = Verbindung wird hergestellt…
-
 direct-messages = Direktnachrichten
 find-conversation = Finden Sie Gespräche
 find-conversation-tooltip = Geladene Konversationen durchsuchen (Strg/Befehl+K)
@@ -99,6 +98,12 @@ your-account = Ihr Konto
 reconnecting = Wieder verbinden…
 hide-chat = Chat ausblenden
 show-chat = Chat anzeigen
+guild-folders-mentions-above = Zu ungelesenen Erwähnungen oben springen
+guild-folders-mentions-below = Zu ungelesenen Erwähnungen unten springen
+settings-text-sizes = Textgröße
+settings-text-size-chat = Chatnachrichten
+settings-text-size-channels = Kanalliste
+settings-text-size-members = Mitgliederliste
 search-conversation = Durchsuchen Sie dieses Gespräch
 show-member-list = Mitgliederliste anzeigen
 pinned-messages = Angepinnte Nachrichten
@@ -943,6 +948,12 @@ extensions-ui-card-body-finish-removing-this-extension-and-its-local-data = Schl
 # Context: card_body
 extensions-ui-card-body-open-tool = Werkzeug öffnen
 # Context: card_body
+extensions-ui-card-body-ungrouped = Einträge einzeln anzeigen
+# Context: card_body
+extensions-ui-card-body-ungrouped-hint = Die Einträge dieses Plugins direkt in Menüs, der Nachrichtenleiste und der Eingabeleiste zeigen statt unter seinem Namen in Extensions oder Tools.
+# Context: settings
+extensions-ui-plugin-bar-left = Plugin-Schaltflächen links im Eingabefeld
+# Context: card_body
 extensions-ui-card-body-plugin = Plugin
 # Context: card_body
 extensions-ui-card-body-remove = Entfernen
@@ -958,8 +969,6 @@ extensions-ui-card-body-update = Aktualisieren
 extensions-ui-composer-menu-tools = Werkzeuge
 # Context: consent_modal
 extensions-ui-consent-modal-allow-every-listed-permission-to-continue = Erlauben Sie allen aufgeführten Berechtigungen, um fortzufahren.
-# Context: consent_modal
-extensions-ui-consent-modal-allow-this-extension-to = Erlauben Sie dieser Erweiterung
 # Context: consent_modal
 extensions-ui-consent-modal-by = von
 # Context: consent_modal
@@ -988,15 +997,6 @@ extensions-ui-consent-modal-view-source = Quelle ansehen
 extensions-ui-preview-image-preview = Vorschau
 # Context: preview_image
 extensions-ui-preview-image-view-preview = Vorschau anzeigen
-# Context: preview_modal
-extensions-ui-preview-modal-close-preview = Vorschau schließen
-# Context: preview_modal
-extensions-ui-preview-modal-creator-preview = Vorschau des Erstellers
-# Context: preview_modal
-extensions-ui-preview-modal-example-deleted-message-appearance = Beispiel für das Erscheinungsbild einer gelöschten Nachricht
-# Context: preview_modal
-extensions-ui-preview-modal-selecting-artwork-sends-it-as-an-image-attachment = Wenn Sie ein Bild auswählen, wird es als Bildanhang gesendet.
-extensions-ui-preview-modal-unavailable-artwork-falls-back-to-images = Nicht verfügbare Emojis und Sticker werden stattdessen als Bildanhänge gesendet.
 # Context: settings
 extensions-ui-settings-no-extensions-yet = Noch keine Verlängerungen
 # Context: settings
@@ -1037,8 +1037,6 @@ extensions-ui-theme-preview-bar-theme-preview = Themenvorschau
 extensions-ui-toolbar-checking-for-packages-and-updates = Nach Paketen und Updates suchen
 # Context: toolbar
 extensions-ui-toolbar-clear-search = Suche löschen
-# Context: toolbar
-extensions-ui-toolbar-dismiss = Schließen
 # Context: toolbar
 extensions-ui-toolbar-import-theme = Theme importieren…
 # Context: toolbar
@@ -2091,8 +2089,6 @@ profile-edit-show-you-have-unsaved-changes = Sie haben nicht gespeicherte Änder
 profiles-activity-card-activity-options = Aktivitätsoptionen
 # Context: activity_card
 profiles-activity-card-copy-activity = Aktivität kopieren
-# Context: activity_card
-profiles-activity-card-listening-to-spotify = Spotify hören
 # Context: activity_row
 profiles-activity-row-show = Zeigen
 # Context: activity_verb
@@ -3036,6 +3032,7 @@ server-menu-header-reconnect-to-manage-this-server = Stellen Sie die Verbindung 
 server-menu-header-server-menu = Servermenü
 # Context: leave_item
 server-menu-leave-item-leave-server = Verlassen Sie den Server
+server-menu-copy-id-item-copy-server-id = Server-ID kopieren
 # Context: read_item
 server-menu-read-item-mark-as-read = Als gelesen markieren
 # Context: all_read_item
@@ -3115,6 +3112,7 @@ server-roles-list-default-permissions-everyone-applies-to-all-server-members = S
     @everyone · gilt für alle Servermitglieder
 # Context: list
 server-roles-list-delete-role = Rolle löschen
+server-roles-list-copy-role-id = Rollen-ID kopieren
 # Context: list
 server-roles-list-edit-role = Rolle bearbeiten
 # Context: list
@@ -4832,6 +4830,14 @@ text-menu-cut = Ausschneiden
 text-menu-copy = Kopieren
 text-menu-paste = Einfügen
 text-menu-select-all = Alles auswählen
+# Context: text_menu
+spelling-no-suggestions = Keine Vorschläge
+# Context: text_menu
+spelling-add-to-dictionary = Zum Wörterbuch hinzufügen
+# Context: text_menu
+spelling-check-spelling = Rechtschreibprüfung
+# Context: text_menu
+spelling-languages = Sprachen
 # Context: media_box
 forum-composer-attached-files = { $count ->
     [one] { $count } angehängte Datei
@@ -4972,3 +4978,28 @@ group-create-subtitle = Wähle Freunde aus, um mit dieser Person eine Gruppe zu 
 group-create-call-subtitle = Wähle Freunde zum Hinzufügen. Der Anruf wechselt in die neue Gruppe und klingelt bei allen.
 group-create-confirm = Gruppe erstellen
 group-create-friends-only = Nur Freunde können zu einer Gruppe hinzugefügt werden.
+
+# Context: folded_messages
+timeline-folded-blocked-messages =
+    { $count ->
+        [one] { $count } blockierte Nachricht
+       *[other] { $count } blockierte Nachrichten
+    }
+# Context: folded_messages
+timeline-folded-ignored-messages =
+    { $count ->
+        [one] { $count } ignorierte Nachricht
+       *[other] { $count } ignorierte Nachrichten
+    }
+# Context: folded_messages
+timeline-folded-messages-show =
+    { $count ->
+        [one] Nachricht anzeigen
+       *[other] Nachrichten anzeigen
+    }
+# Context: folded_messages
+timeline-folded-messages-hide =
+    { $count ->
+        [one] Nachricht ausblenden
+       *[other] Nachrichten ausblenden
+    }

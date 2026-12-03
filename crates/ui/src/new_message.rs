@@ -123,9 +123,10 @@ impl NewMessageUi {
 		if self.generation != state.generation
 			|| self.group.is_some_and(|channel| {
 				state.selected != Some(channel) || !state.is_group_dm(channel)
-			}) || self.dm.is_some_and(|(channel, peer)| {
-			state.selected != Some(channel) || dm_friend(state, channel) != Some(peer)
-		}) {
+			})
+			|| self.dm.is_some_and(|(channel, peer)| {
+				state.selected != Some(channel) || dm_friend(state, channel) != Some(peer)
+			}) {
 			*self = Self::default();
 			return None;
 		}
@@ -213,7 +214,8 @@ impl NewMessageUi {
 							let view = state.relationship_view();
 							let stale = self.queried.as_ref().is_none_or(|(query, cached, at)| {
 								*query != self.query
-									|| *cached != view || !(0.0..1.0).contains(&(now - at))
+									|| *cached != view
+									|| !(0.0..1.0).contains(&(now - at))
 							});
 							let roster = group
 								.and_then(|channel| state.channel(channel))
@@ -278,7 +280,8 @@ impl NewMessageUi {
 				});
 				d.footer(|ui| {
 					let ready = self.selected.len() >= if dm.is_some() { 2 } else { 1 }
-						&& !full_group && !pending
+						&& !full_group
+						&& !pending
 						&& (state.demo || state.gateway_connected);
 					let action = if group.is_some() {
 						"group-add-confirm"
@@ -431,6 +434,7 @@ mod tests {
 			message_count: None,
 			icon: None,
 			user_limit: None,
+			bitrate: None,
 			slowmode: 0,
 		});
 		state.invalidate_navigation();
@@ -482,6 +486,7 @@ mod tests {
 		// Regression: choosing the group already on screen sends nothing but still closes.
 		state.channels.push(model::Channel {
 			user_limit: None,
+			bitrate: None,
 			slowmode: 0,
 			last_message: None,
 			id: Id(50),

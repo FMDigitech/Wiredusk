@@ -372,7 +372,8 @@ impl State {
 		match event {
 			Event::Sounds { guild, sounds } => {
 				if Some(guild) == active_guild
-					|| admit || board.guilds.iter().any(|(id, _)| *id == guild)
+					|| admit
+					|| board.guilds.iter().any(|(id, _)| *id == guild)
 				{
 					board.replace(guild, sounds);
 				}
@@ -474,7 +475,7 @@ mod tests {
 			deafened: false,
 			participants: Vec::new(),
 			camera: false,
-			watching: None,
+			watching: Default::default(),
 			error: None,
 			reconnecting: None,
 		});
@@ -604,6 +605,7 @@ mod tests {
 				emojis: None,
 			}],
 			channels: vec![model::Channel {
+				bitrate: None,
 				user_limit: None,
 				slowmode: 0,
 				id: Id(21),

@@ -210,8 +210,8 @@ impl MessagingUi {
 									})
 									.filter(|channel| {
 										state.can_view(channel.id)
-											&& !state.spam_direct(channel.id) && !state
-											.message_request(channel.id)
+											&& !state.spam_direct(channel.id)
+											&& !state.message_request(channel.id)
 									})
 									.max_by_key(|channel| {
 										channel.last_message.unwrap_or(channel.id)
@@ -262,7 +262,8 @@ impl MessagingUi {
 						};
 						if search
 							.on_hover_text(language.text("find-conversation-tooltip"))
-							.clicked() && !self.ime_active
+							.clicked()
+							&& !self.ime_active
 						{
 							self.switcher.open(ui.ctx());
 						}

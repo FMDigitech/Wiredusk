@@ -294,11 +294,12 @@ impl MessagingUi {
 						.events
 						.iter()
 						.any(|event| matches!(event, egui::Event::Ime(_)))
-			}) && ctx.input_mut(|input| {
-			self.keybinds
-				.chords(model::KeybindAction::ShowShortcuts)
-				.any(|chord| crate::keybinds::pressed(input, chord))
-		}) {
+			})
+			&& ctx.input_mut(|input| {
+				self.keybinds
+					.chords(model::KeybindAction::ShowShortcuts)
+					.any(|chord| crate::keybinds::pressed(input, chord))
+			}) {
 			self.settings.open = true;
 			self.settings.page = Page::Keybinds;
 			self.settings.query.clear();
@@ -995,7 +996,8 @@ impl MessagingUi {
 				Some(&description),
 				&mut self.hide_window_decorations,
 			)
-			.changed() && self.hide_window_decorations
+			.changed()
+				&& self.hide_window_decorations
 			{
 				self.custom_title_bar = false;
 			}
@@ -1106,6 +1108,21 @@ impl MessagingUi {
 		theme_preference_cards(ui);
 		self.colour_preset_settings(ui);
 		self.custom_font.show(ui);
+		design::group(ui, "settings-text-sizes", |ui| {
+			for (index, (label, size)) in [
+				("settings-text-size-chat", &mut self.text_sizes.chat),
+				("settings-text-size-channels", &mut self.text_sizes.channels),
+				("settings-text-size-members", &mut self.text_sizes.members),
+			]
+			.into_iter()
+			.enumerate()
+			{
+				if index > 0 {
+					design::card_divider(ui);
+				}
+				design::slider_row(ui, label, None, size, model::TextSizes::RANGE, "%");
+			}
+		});
 		design::group(
 			ui,
 			&crate::i18n::translate("settings-appearance-settings-accent"),
@@ -1281,7 +1298,8 @@ impl MessagingUi {
 						};
 						let response = preset_swatch(ui, &label, &swatch, selected);
 						if response.on_hover_text(&label).clicked()
-							&& !selected && !self.extensions.busy
+							&& !selected
+							&& !self.extensions.busy
 						{
 							if let Some(variant) = variant {
 								design::set_variant(variant);

@@ -90,7 +90,6 @@ posta-conversations = Konverzace
 posta-call = Zavolat
 posta-call-failed = Hovor se nezdařil
 posta-call-connecting = Připojování…
-
 direct-messages = Přímé zprávy
 find-conversation = Najít konverzaci
 find-conversation-tooltip = Hledat v načtených konverzacích (Ctrl/Cmd+K)
@@ -103,6 +102,12 @@ your-account = Váš účet
 reconnecting = Obnovování připojení…
 hide-chat = Skrýt chat
 show-chat = Zobrazit chat
+guild-folders-mentions-above = Přejít na nepřečtené zmínky nahoře
+guild-folders-mentions-below = Přejít na nepřečtené zmínky dole
+settings-text-sizes = Velikost textu
+settings-text-size-chat = Zprávy v chatu
+settings-text-size-channels = Seznam kanálů
+settings-text-size-members = Seznam členů
 search-conversation = Hledat v této konverzaci
 show-member-list = Zobrazit seznam členů
 pinned-messages = Připnuté zprávy
@@ -969,6 +974,12 @@ extensions-ui-card-body-finish-removing-this-extension-and-its-local-data = Doko
 # Context: card_body
 extensions-ui-card-body-open-tool = Otevřete nástroj
 # Context: card_body
+extensions-ui-card-body-ungrouped = Zobrazit položky bez seskupení
+# Context: card_body
+extensions-ui-card-body-ungrouped-hint = Umístit položky tohoto pluginu přímo do nabídek, panelu zprávy a lišty psaní místo pod jeho názvem v Extensions nebo Tools.
+# Context: settings
+extensions-ui-plugin-bar-left = Tlačítka pluginů v psaní vlevo
+# Context: card_body
 extensions-ui-card-body-plugin = Plugin
 # Context: card_body
 extensions-ui-card-body-remove = Odstranit
@@ -984,8 +995,6 @@ extensions-ui-card-body-update = Aktualizovat
 extensions-ui-composer-menu-tools = Nástroje
 # Context: consent_modal
 extensions-ui-consent-modal-allow-every-listed-permission-to-continue = Povolit pokračování všech uvedených oprávnění.
-# Context: consent_modal
-extensions-ui-consent-modal-allow-this-extension-to = Povolit tomuto rozšíření
 # Context: consent_modal
 extensions-ui-consent-modal-by = podle
 # Context: consent_modal
@@ -1014,15 +1023,6 @@ extensions-ui-consent-modal-view-source = Zobrazit zdroj
 extensions-ui-preview-image-preview = Náhled
 # Context: preview_image
 extensions-ui-preview-image-view-preview = Zobrazit náhled
-# Context: preview_modal
-extensions-ui-preview-modal-close-preview = Zavřít náhled
-# Context: preview_modal
-extensions-ui-preview-modal-creator-preview = Náhled tvůrce
-# Context: preview_modal
-extensions-ui-preview-modal-example-deleted-message-appearance = Příklad vzhledu smazané zprávy
-# Context: preview_modal
-extensions-ui-preview-modal-selecting-artwork-sends-it-as-an-image-attachment = Výběrem kresby se odešle jako obrazová příloha.
-extensions-ui-preview-modal-unavailable-artwork-falls-back-to-images = Nedostupné emoji a samolepky se místo toho odešlou jako obrázkové přílohy.
 # Context: settings
 extensions-ui-settings-no-extensions-yet = Zatím žádná rozšíření
 # Context: settings
@@ -1063,8 +1063,6 @@ extensions-ui-theme-preview-bar-theme-preview = Náhled motivu
 extensions-ui-toolbar-checking-for-packages-and-updates = Kontrola balíčků a aktualizací
 # Context: toolbar
 extensions-ui-toolbar-clear-search = Vymazat vyhledávání
-# Context: toolbar
-extensions-ui-toolbar-dismiss = Zavřít
 # Context: toolbar
 extensions-ui-toolbar-import-theme = Importovat motiv…
 # Context: toolbar
@@ -2120,8 +2118,6 @@ profile-edit-show-you-have-unsaved-changes = Máte neuložené změny.
 profiles-activity-card-activity-options = Možnosti aktivity
 # Context: activity_card
 profiles-activity-card-copy-activity = Kopírovat aktivitu
-# Context: activity_card
-profiles-activity-card-listening-to-spotify = Poslouchá Spotify
 # Context: activity_row
 profiles-activity-row-show = Zobrazit
 # Context: activity_verb
@@ -3067,6 +3063,7 @@ server-menu-header-reconnect-to-manage-this-server = Chcete-li tento server spra
 server-menu-header-server-menu = Nabídka serveru
 # Context: leave_item
 server-menu-leave-item-leave-server = Opustit server
+server-menu-copy-id-item-copy-server-id = Kopírovat ID serveru
 # Context: read_item
 server-menu-read-item-mark-as-read = Označit jako přečtené
 # Context: all_read_item
@@ -3146,6 +3143,7 @@ server-roles-list-default-permissions-everyone-applies-to-all-server-members = V
     @všichni · platí pro všechny členy serveru
 # Context: list
 server-roles-list-delete-role = Smazat roli
+server-roles-list-copy-role-id = Kopírovat ID role
 # Context: list
 server-roles-list-edit-role = Upravit roli
 # Context: list
@@ -4933,6 +4931,14 @@ text-menu-cut = Vyjmout
 text-menu-copy = Kopírovat
 text-menu-paste = Vložit
 text-menu-select-all = Vybrat vše
+# Context: text_menu
+spelling-no-suggestions = Žádné návrhy
+# Context: text_menu
+spelling-add-to-dictionary = Přidat do slovníku
+# Context: text_menu
+spelling-check-spelling = Kontrola pravopisu
+# Context: text_menu
+spelling-languages = Jazyky
 # Context: media_box
 forum-composer-attached-files = Přiložené soubory: { $count }
 forum-composer-remove-file = Odebrat { $file }
@@ -5096,3 +5102,42 @@ group-create-subtitle = Vyberte přátele a založte s touto osobou skupinu.
 group-create-call-subtitle = Vyberte přátele k přidání. Hovor se přesune do nové skupiny a prozvoní všechny.
 group-create-confirm = Vytvořit skupinu
 group-create-friends-only = Do skupiny lze přidat jen přátele.
+server-privacy-title = Nastavení soukromí
+server-privacy-dms = Přímé zprávy
+server-privacy-dms-detail = Povolit přímé zprávy od ostatních členů tohoto serveru
+server-privacy-requests = Žádosti o zprávy
+server-privacy-requests-detail = Filtrovat zprávy od členů serveru, které možná neznáte.
+server-privacy-activity = Sdílet mou aktivitu
+server-privacy-activity-detail = Sdílet informace o aktivitě z her a propojených aplikací, které používám, včetně toho, kdy a jak je používám.
+server-privacy-joining = Připojování k aktivitě
+server-privacy-joining-detail = Povolit uživatelům připojit se k vaší aktivitě na tomto serveru.
+server-privacy-done = Hotovo
+
+# Context: folded_messages
+timeline-folded-blocked-messages =
+    { $count ->
+        [one] { $count } blokovaná zpráva
+        [few] { $count } blokované zprávy
+        [many] { $count } blokované zprávy
+       *[other] { $count } blokovaných zpráv
+    }
+# Context: folded_messages
+timeline-folded-ignored-messages =
+    { $count ->
+        [one] { $count } ignorovaná zpráva
+        [few] { $count } ignorované zprávy
+        [many] { $count } ignorované zprávy
+       *[other] { $count } ignorovaných zpráv
+    }
+# Context: folded_messages
+timeline-folded-messages-show =
+    { $count ->
+        [one] Zobrazit zprávu
+       *[other] Zobrazit zprávy
+    }
+# Context: folded_messages
+timeline-folded-messages-hide =
+    { $count ->
+        [one] Skrýt zprávu
+       *[other] Skrýt zprávy
+    }

@@ -86,7 +86,6 @@ posta-conversations = Conversaciones
 posta-call = Llamar
 posta-call-failed = Error en la llamada
 posta-call-connecting = Conectando…
-
 direct-messages = Mensajes directos
 find-conversation = encontrar conversación
 find-conversation-tooltip = Buscar conversaciones cargadas (Ctrl/Cmd+K)
@@ -99,6 +98,12 @@ your-account = tu cuenta
 reconnecting = Reconectando…
 hide-chat = Ocultar chat
 show-chat = Mostrar chat
+guild-folders-mentions-above = Ir a las menciones sin leer de arriba
+guild-folders-mentions-below = Ir a las menciones sin leer de abajo
+settings-text-sizes = Tamaño del texto
+settings-text-size-chat = Mensajes del chat
+settings-text-size-channels = Lista de canales
+settings-text-size-members = Lista de miembros
 search-conversation = Buscar esta conversación
 show-member-list = Mostrar lista de miembros
 pinned-messages = Mensajes fijados
@@ -943,6 +948,12 @@ extensions-ui-card-body-finish-removing-this-extension-and-its-local-data = Term
 # Context: card_body
 extensions-ui-card-body-open-tool = Abrir herramienta
 # Context: card_body
+extensions-ui-card-body-ungrouped = Mostrar entradas sin agrupar
+# Context: card_body
+extensions-ui-card-body-ungrouped-hint = Colocar las entradas de este complemento directamente en los menús, la barra del mensaje y la barra de escritura en lugar de bajo su nombre en Extensions o Tools.
+# Context: settings
+extensions-ui-plugin-bar-left = Botones de complementos a la izquierda
+# Context: card_body
 extensions-ui-card-body-plugin = Complemento
 # Context: card_body
 extensions-ui-card-body-remove = Eliminar
@@ -958,8 +969,6 @@ extensions-ui-card-body-update = Actualizar
 extensions-ui-composer-menu-tools = Herramientas
 # Context: consent_modal
 extensions-ui-consent-modal-allow-every-listed-permission-to-continue = Permita que todos los permisos enumerados continúen.
-# Context: consent_modal
-extensions-ui-consent-modal-allow-this-extension-to = Permitir que esta extensión
 # Context: consent_modal
 extensions-ui-consent-modal-by = por
 # Context: consent_modal
@@ -988,15 +997,6 @@ extensions-ui-consent-modal-view-source = Ver fuente
 extensions-ui-preview-image-preview = Avance
 # Context: preview_image
 extensions-ui-preview-image-view-preview = Ver vista previa
-# Context: preview_modal
-extensions-ui-preview-modal-close-preview = Cerrar vista previa
-# Context: preview_modal
-extensions-ui-preview-modal-creator-preview = Vista previa del creador
-# Context: preview_modal
-extensions-ui-preview-modal-example-deleted-message-appearance = Ejemplo de apariencia de mensaje eliminado
-# Context: preview_modal
-extensions-ui-preview-modal-selecting-artwork-sends-it-as-an-image-attachment = Al seleccionar la obra de arte, se envía como una imagen adjunta.
-extensions-ui-preview-modal-unavailable-artwork-falls-back-to-images = Los emojis y stickers no disponibles se envían como imágenes adjuntas.
 # Context: settings
 extensions-ui-settings-no-extensions-yet = Aún no hay extensiones
 # Context: settings
@@ -1037,8 +1037,6 @@ extensions-ui-theme-preview-bar-theme-preview = Vista previa del tema
 extensions-ui-toolbar-checking-for-packages-and-updates = Comprobando paquetes y actualizaciones
 # Context: toolbar
 extensions-ui-toolbar-clear-search = Borrar búsqueda
-# Context: toolbar
-extensions-ui-toolbar-dismiss = Descartar
 # Context: toolbar
 extensions-ui-toolbar-import-theme = Importar tema…
 # Context: toolbar
@@ -2091,8 +2089,6 @@ profile-edit-show-you-have-unsaved-changes = Tienes cambios sin guardar.
 profiles-activity-card-activity-options = Opciones de actividad
 # Context: activity_card
 profiles-activity-card-copy-activity = Copiar actividad
-# Context: activity_card
-profiles-activity-card-listening-to-spotify = Escuchando Spotify
 # Context: activity_row
 profiles-activity-row-show = Espectáculo
 # Context: activity_verb
@@ -3036,6 +3032,7 @@ server-menu-header-reconnect-to-manage-this-server = Vuelva a conectarse para ad
 server-menu-header-server-menu = Menú del servidor
 # Context: leave_item
 server-menu-leave-item-leave-server = Salir del servidor
+server-menu-copy-id-item-copy-server-id = Copiar ID del servidor
 # Context: read_item
 server-menu-read-item-mark-as-read = Marcar como leído
 # Context: all_read_item
@@ -3115,6 +3112,7 @@ server-roles-list-default-permissions-everyone-applies-to-all-server-members = P
     @todos · se aplica a todos los miembros del servidor
 # Context: list
 server-roles-list-delete-role = Eliminar rol
+server-roles-list-copy-role-id = Copiar ID del rol
 # Context: list
 server-roles-list-edit-role = Editar rol
 # Context: list
@@ -4830,6 +4828,14 @@ text-menu-cut = Cortar
 text-menu-copy = Copiar
 text-menu-paste = Pegar
 text-menu-select-all = Seleccionar todo
+# Context: text_menu
+spelling-no-suggestions = No hay sugerencias
+# Context: text_menu
+spelling-add-to-dictionary = Añadir al diccionario
+# Context: text_menu
+spelling-check-spelling = Corrector ortográfico
+# Context: text_menu
+spelling-languages = Idiomas
 # Context: media_box
 forum-composer-attached-files = { $count ->
     [one] { $count } archivo adjunto
@@ -4970,3 +4976,28 @@ group-create-subtitle = Elige amigos para crear un grupo con esta persona.
 group-create-call-subtitle = Elige amigos para agregar. La llamada pasa al nuevo grupo y suena para todos.
 group-create-confirm = Crear grupo
 group-create-friends-only = Solo se pueden agregar amigos a un grupo.
+
+# Context: folded_messages
+timeline-folded-blocked-messages =
+    { $count ->
+        [one] { $count } mensaje bloqueado
+       *[other] { $count } mensajes bloqueados
+    }
+# Context: folded_messages
+timeline-folded-ignored-messages =
+    { $count ->
+        [one] { $count } mensaje ignorado
+       *[other] { $count } mensajes ignorados
+    }
+# Context: folded_messages
+timeline-folded-messages-show =
+    { $count ->
+        [one] Mostrar mensaje
+       *[other] Mostrar mensajes
+    }
+# Context: folded_messages
+timeline-folded-messages-hide =
+    { $count ->
+        [one] Ocultar mensaje
+       *[other] Ocultar mensajes
+    }
