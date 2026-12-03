@@ -482,6 +482,8 @@ async fn run_inner(
 	let mut heard = false;
 	let mut speaking = false;
 	let mut silence = 0u8;
+	let mut soundboard_speaking = false;
+	let mut soundboard_tail = false;
 	// Capture stays mono; each mono frame is sent as dual-mono stereo Opus at the
 	// maximum 510 kb/s constant-bitrate Music profile (1,275-byte 20 ms packets,
 	// about 528 kb/s on the wire with RTP/DAVE/transport overhead).
@@ -716,15 +718,16 @@ async fn run_inner(
 					   } else {
 						   capture_pacer.next(&capture,enabled && !control.muted && !control.deafened,stalled)
 					   };
-					   local_activity=if (enabled || waiting) && !control.muted && !control.deafened && !stalled {
-						   crate::activity::hold_at(latest.as_ref().map_or(0.0, |frame| frame.iter().filter(|s| s.is_finite()).map(|s| s*s).sum()),local_activity,control.activity_threshold_db)
-					   } else {0};
 					   // A played sound is sent even while self-muted, never while deafened or gated.
 					   if let Some(incoming)=&soundboard {
 						   if enabled && !waiting && !control.deafened {clips.receive(incoming);} else {clips.clear(incoming);}
 					   }
 					   let sounding=clips.sounding();
 					   let latest=if waiting {latest} else {clips.mix(latest)};
+					   local_activity=if (enabled || waiting) && !control.deafened && !stalled && (!control.muted || (enabled && sounding)) {
+						   let threshold=if enabled && sounding {control.activity_threshold_db.min(-60)} else {control.activity_threshold_db};
+						   crate::activity::hold_at(latest.as_ref().map_or(0.0, |frame| frame.iter().filter(|s| s.is_finite()).map(|s| s*s).sum()),local_activity,threshold)
+					   } else {0};
 					   let active=enabled && !control.deafened && latest.is_some() && (!control.muted || sounding);
 					   if active && !speaking {json_send(&mut ws,json!({"op":5,"d":{"speaking":1,"delay":0,"ssrc":ssrc}})).await?;speaking=true;}
 					   if !active && speaking && silence==0 {silence=5;}
@@ -748,6 +751,18 @@ async fn run_inner(
 						   sequence=sequence.wrapping_add(1);
 						   if !active && silence==0 {json_send(&mut ws,json!({"op":5,"d":{"speaking":0,"delay":0,"ssrc":ssrc}})).await?;speaking=false;}
 						   if active {silence=0;}
+					   }
+					   if !enabled || waiting || control.deafened {
+						   soundboard_tail=false;
+					   } else if sounding {
+						   soundboard_tail=true;
+					   } else if !speaking && silence==0 {
+						   soundboard_tail=false;
+					   }
+					   let soundboard_wire=sounding || soundboard_tail;
+					   if soundboard_wire != soundboard_speaking {
+						   emit(Status::SoundboardSpeaking(soundboard_wire)).map_err(|_|"Call interface closed")?;
+						   soundboard_speaking=soundboard_wire;
 					   }
 					   timestamp=timestamp.wrapping_add(960);
 					   let mut drops = 0;
@@ -3305,7 +3320,8 @@ mod tests {
 							if let Some(sender) = waiting_tx.take() { sender.send(()).unwrap(); }
 						}
 						Status::Connecting | Status::Discovering | Status::Securing
-						| Status::TransportReady | Status::Speaking(_) | Status::CameraAvailable(_) => {}
+						| Status::TransportReady | Status::Speaking(_)
+						| Status::SoundboardSpeaking(_) | Status::CameraAvailable(_) => {}
 						Status::Latency(_) => unreachable!("latency uses its own queue"),
 					},
 					result = &mut captured_rx, if !captured => {
@@ -3547,6 +3563,242 @@ mod tests {
 		let res = task.await.unwrap();
 		assert!(res.is_ok());
 		server.await.unwrap();
+	}
+
+	#[tokio::test]
+	async fn local_soundboard_clip_sends_encrypted_opus_when_mic_idle_or_muted() {
+		use client_core::voice::Secret;
+		use model::Id;
+		use tokio::net::TcpListener;
+		let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let address = listener.local_addr().unwrap();
+		let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+		let port = udp.local_addr().unwrap().port();
+		let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+		let server = tokio::spawn(async move {
+			let (tcp, _) = listener.accept().await.unwrap();
+			let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+			let identify: Value =
+				serde_json::from_str(&ws.next().await.unwrap().unwrap().into_text().unwrap())
+					.unwrap();
+			assert_eq!(identify["op"], 0);
+			ws.send(Message::Text(
+				json!({"op":8,"d":{"heartbeat_interval":5000}})
+					.to_string()
+					.into(),
+			))
+			.await
+			.unwrap();
+			ws.send(Message::Text(
+				json!({"op":2,"d":{"ssrc":42,"ip":"127.0.0.1","port":port,"modes":[MODE]}})
+					.to_string()
+					.into(),
+			))
+			.await
+			.unwrap();
+			loop {
+				let event: Value =
+					serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap())
+						.unwrap();
+				if event["op"] == 3 {
+					ws.send(Message::Text(
+						json!({"op":6,"d":{"t":event["d"]["t"]}}).to_string().into(),
+					))
+					.await
+					.unwrap();
+					continue;
+				}
+				assert_eq!(event["op"], 12);
+				break;
+			}
+			let mut probe = [0; 4096];
+			let (n, client) = udp.recv_from(&mut probe).await.unwrap();
+			assert_eq!(n, 74);
+			probe[..4].copy_from_slice(&[0, 2, 0, 70]);
+			probe[8..17].copy_from_slice(b"127.0.0.1");
+			probe[72..74].copy_from_slice(&client.port().to_be_bytes());
+			udp.send_to(&probe[..74], client).await.unwrap();
+			let delivery = crate::test_mls::Delivery::new();
+			let mut bob = Dave::new(2, Some(1), 3).unwrap();
+			bob.session.set_external_sender(&delivery.external).unwrap();
+			loop {
+				let event: Value =
+					serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap())
+						.unwrap();
+				if event["op"] == 3 {
+					ws.send(Message::Text(
+						json!({"op":6,"d":{"t":event["d"]["t"]}}).to_string().into(),
+					))
+					.await
+					.unwrap();
+					continue;
+				}
+				assert_eq!(event["op"], 1);
+				break;
+			}
+			let mut external = vec![0, 1, 25];
+			external.extend(&delivery.external);
+			ws.send(Message::Binary(external.into())).await.unwrap();
+			ws.send(Message::Text(
+				json!({"op":4,"d":{"mode":MODE,"secret_key":vec![7;32],"dave_protocol_version":1}})
+					.to_string()
+					.into(),
+			))
+			.await
+			.unwrap();
+			ws.send(Message::Text(
+				json!({"op":11,"d":{"user_ids":["1","2"]}})
+					.to_string()
+					.into(),
+			))
+			.await
+			.unwrap();
+			let package = loop {
+				match ws.next().await.unwrap().unwrap() {
+					Message::Binary(bytes) => break bytes,
+					Message::Text(text) => {
+						let value: Value = serde_json::from_str(&text).unwrap();
+						if value["op"] == 3 {
+							ws.send(Message::Text(
+								json!({"op":6,"d":{"t":value["d"]["t"]}}).to_string().into(),
+							))
+							.await
+							.unwrap();
+						}
+					}
+					_ => panic!("unexpected test frame"),
+				}
+			};
+			let (commit, welcome) = delivery.add(&mut bob, &package);
+			let mut committed = vec![0, 0];
+			committed.extend(commit);
+			bob.group_changed(29, &committed).unwrap();
+			let mut welcome_frame = vec![0, 2, 30, 0, 0];
+			welcome_frame.extend(welcome);
+			ws.send(Message::Binary(welcome_frame.into()))
+				.await
+				.unwrap();
+			ready_tx.send(()).unwrap();
+			// Wait for op:5 speaking!=0 announcement when soundboard clip starts playing.
+			let speaking_start = loop {
+				if let Message::Text(text) = ws.next().await.unwrap().unwrap() {
+					let value: Value = serde_json::from_str(&text).unwrap();
+					if value["op"] == 5 && value["d"]["speaking"] != 0 {
+						break value["d"]["speaking"].as_u64().unwrap();
+					}
+					if value["op"] == 3 {
+						ws.send(Message::Text(
+							json!({"op":6,"d":{"t":value["d"]["t"]}}).to_string().into(),
+						))
+						.await
+						.unwrap();
+					}
+				}
+			};
+			assert!(speaking_start != 0);
+			let transport = Encryption::new(&[7; 32]);
+			let mut decoder = Decoder::new(48_000, Channels::Mono).unwrap();
+			let mut non_silent = false;
+			for _ in 0..8 {
+				let (length, _) = receive_media(&udp, &mut probe).await;
+				let opened = transport.open(&probe[..length]).unwrap();
+				assert_eq!(opened.ssrc, 42);
+				let encoded = bob
+					.session
+					.decrypt(1, davey::MediaType::AUDIO, &opened.payload)
+					.unwrap();
+				let mut out = [0.0; 960];
+				assert_eq!(
+					decoder.decode_float(&encoded, &mut out, false).unwrap(),
+					960
+				);
+				if out.iter().any(|s| s.abs() > 0.01) {
+					non_silent = true;
+					break;
+				}
+			}
+			assert!(non_silent, "soundboard clip audio must decode at peer");
+			loop {
+				if let Message::Text(text) = ws.next().await.unwrap().unwrap() {
+					let value: Value = serde_json::from_str(&text).unwrap();
+					if value["op"] == 5 && value["d"]["speaking"] == 0 {
+						break;
+					}
+					if value["op"] == 3 {
+						ws.send(Message::Text(
+							json!({"op":6,"d":{"t":value["d"]["t"]}}).to_string().into(),
+						))
+						.await
+						.unwrap();
+					}
+				}
+			}
+		});
+		let credentials = VoiceConnection {
+			channel: Id(3),
+			user: Id(1),
+			peer: Some(Id(2)),
+			guild: None,
+			session: Secret::new("synthetic-session".into()).unwrap(),
+			token: Secret::new("synthetic-token".into()).unwrap(),
+			endpoint: "not-used-in-test".into(),
+			request: 1,
+		};
+		let (_capture_tx, capture) = std::sync::mpsc::sync_channel(8);
+		let (playback, _playback_rx) = std::sync::mpsc::sync_channel(8);
+		let (control_tx, control_rx) = watch::channel(Controls {
+			muted: true,
+			..Controls::default()
+		});
+		let (_camera_tx, camera_rx) = std::sync::mpsc::sync_channel(1);
+		let (soundboard_tx, soundboard_rx) = std::sync::mpsc::sync_channel(4);
+		let (status_tx, mut status_rx) = tokio::sync::mpsc::channel(32);
+		let task = tokio::spawn(run_inner(
+			credentials,
+			capture,
+			playback,
+			control_rx,
+			Some(camera_rx),
+			None,
+			None,
+			Some(soundboard_rx),
+			move |status| status_tx.try_send(status).map_err(|_| ()),
+			Identity::generate(),
+			format!("ws://{address}"),
+			true,
+		));
+		timeout(Duration::from_secs(10), async {
+			ready_rx.await.unwrap();
+			while let Some(status) = status_rx.recv().await {
+				if matches!(status, Status::Ready { .. }) {
+					break;
+				}
+			}
+			// Send a 100 ms sine clip (5 frames) while microphone is muted and capture is empty.
+			let clip: crate::soundboard::Clip =
+				(0..4800).map(|i| (i as f32 * 0.1).sin() * 0.5).collect();
+			soundboard_tx.try_send(clip).unwrap();
+			server.await.unwrap();
+			let mut saw_soundboard_on = false;
+			let mut saw_soundboard_off = false;
+			let mut saw_local_speaking = false;
+			while !(saw_soundboard_on && saw_soundboard_off && saw_local_speaking) {
+				match status_rx.recv().await.unwrap() {
+					Status::SoundboardSpeaking(true) => saw_soundboard_on = true,
+					Status::SoundboardSpeaking(false) => {
+						if saw_soundboard_on {
+							saw_soundboard_off = true;
+						}
+					}
+					Status::Speaking(users) if users[0] == 1 => saw_local_speaking = true,
+					_ => {}
+				}
+			}
+		})
+		.await
+		.unwrap();
+		drop(control_tx);
+		let _ = task.await;
 	}
 }
 

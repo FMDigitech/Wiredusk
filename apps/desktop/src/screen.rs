@@ -625,6 +625,7 @@ impl Screen {
 					Status::Ready { .. } => "Sharing your screen",
 					Status::RemoteAudio
 					| Status::Speaking(_)
+					| Status::SoundboardSpeaking(_)
 					| Status::CameraAvailable(_)
 					| Status::Latency(_) => {
 						return Ok(());

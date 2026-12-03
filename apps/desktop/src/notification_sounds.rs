@@ -179,6 +179,25 @@ fn samples(sound: Sound, rate: u32, current: &impl Fn() -> bool) -> Result<Vec<[
 	}
 	Ok(resample(&pcm, source_rate, rate))
 }
+/// Resamples already-decoded stereo frames from `source_rate` to `rate`.
+pub(crate) fn resample_stereo(frames: &[[f32; 2]], source_rate: u32, rate: u32) -> Vec<[f32; 2]> {
+	if frames.is_empty() || source_rate == 0 || rate == 0 || source_rate == rate {
+		return frames.to_vec();
+	}
+	let count = frames.len();
+	(0..(count * rate as usize).div_ceil(source_rate as usize))
+		.map(|frame| {
+			let position = frame as f64 * f64::from(source_rate) / f64::from(rate);
+			let index = (position as usize).min(count - 1);
+			let next = (index + 1).min(count - 1);
+			std::array::from_fn(|channel| {
+				let a = frames[index][channel];
+				let b = frames[next][channel];
+				a + (b - a) * (position - index as f64) as f32
+			})
+		})
+		.collect()
+}
 /// Interleaved stereo `pcm` at `source_rate`, converted to `rate` frames.
 fn resample(pcm: &[f32], source_rate: u32, rate: u32) -> Vec<[f32; 2]> {
 	let frames = pcm.len() / 2;

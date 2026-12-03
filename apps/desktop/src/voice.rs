@@ -171,6 +171,8 @@ struct Live {
 	// Terminal errors must survive a full progress queue; retain the first safe reason.
 	failure: Arc<OnceLock<&'static str>>,
 	speakers: watch::Receiver<[u64; 64]>,
+	soundboard_speaking: watch::Receiver<bool>,
+	wire_soundboard_unmuted: bool,
 	latency: watch::Receiver<ui::VoiceLatency>,
 	task: JoinHandle<()>,
 	devices: Devices,
@@ -446,6 +448,7 @@ impl Voice {
 		self.watch.stop();
 		self.pending = None;
 		self.stop_camera();
+		crate::soundboard::clear_call_output();
 		if let Some(live) = self.live.take() {
 			live.audio.set_ready(false);
 			live.task.abort();
@@ -1455,6 +1458,7 @@ impl Voice {
 			&& !call.server_deafened
 		{
 			let controls = *live.controls.borrow();
+			let soundboard_speaking = *live.soundboard_speaking.borrow();
 			ui.voice_speaking.extend(
 				live.speakers
 					.borrow()
@@ -1462,7 +1466,7 @@ impl Voice {
 					.copied()
 					.filter(|user| {
 						*user != 0
-							&& !(controls.muted
+							&& !((controls.muted && !soundboard_speaking)
 								&& state.user.as_ref().is_some_and(|own| own.id.0 == *user))
 					})
 					.map(Id),
@@ -1507,7 +1511,9 @@ impl Voice {
 		let command = if let Some(error) = failure {
 			self.fail_or_rejoin(state, error)
 		} else {
-			command.or_else(|| self.poll_camera(state, ui, ctx))
+			command
+				.or_else(|| self.poll_soundboard_mute(state))
+				.or_else(|| self.poll_camera(state, ui, ctx))
 		};
 		if command.is_some() {
 			return command;
@@ -1774,6 +1780,27 @@ impl Voice {
 			}
 		}
 	}
+	fn poll_soundboard_mute(&mut self, state: &State) -> Option<Command> {
+		let live = self.live.as_mut()?;
+		let call = state.voice.active.as_ref()?;
+		let sounding = *live.soundboard_speaking.borrow();
+		if sounding {
+			crate::soundboard::clear_outgoing_priming();
+		}
+		let active = !live.waiting_for_peer && (sounding || crate::soundboard::outgoing_priming());
+		let want_unmute = active
+			&& call.muted
+			&& !call.deafened
+			&& !call.server_deafened
+			&& !call.server_muted
+			&& matches!(call.phase, Phase::Connected | Phase::Waiting)
+			&& (state.demo || state.can_speak(call.channel));
+		if want_unmute == live.wire_soundboard_unmuted {
+			return None;
+		}
+		live.wire_soundboard_unmuted = want_unmute;
+		state.call_wire_mute_command(want_unmute)
+	}
 	fn poll_camera(
 		&mut self,
 		state: &mut State,
@@ -1949,6 +1976,7 @@ impl Voice {
 		let failure = Arc::new(OnceLock::new());
 		let audio_failure = failure.clone();
 		let (speaking, speakers) = watch::channel([0; 64]);
+		let (soundboard_state, soundboard_speaking) = watch::channel(false);
 		let (latency_send, latency) = watch::channel(ui::VoiceLatency::default());
 		let audio_send = send.clone();
 		let wake = ctx.clone();
@@ -2076,6 +2104,11 @@ impl Voice {
 							status_wake.request_repaint();
 							return Ok(());
 						}
+						Status::SoundboardSpeaking(sounding) => {
+							soundboard_state.send_replace(sounding);
+							status_wake.request_repaint();
+							return Ok(());
+						}
 					};
 					status.try_send(notice).map_err(|_| ())?;
 					status_wake.request_repaint();
@@ -2107,6 +2140,8 @@ impl Voice {
 			events,
 			failure,
 			speakers,
+			soundboard_speaking,
+			wire_soundboard_unmuted: false,
 			latency,
 			task,
 			devices,
@@ -3136,6 +3171,7 @@ mod tests {
 		let (controls, _control_events) = watch::channel(Controls::default());
 		let (_notices, events) = mpsc::sync_channel(8);
 		let (_speaking, speakers) = watch::channel([0; 64]);
+		let (_soundboard_state, soundboard_speaking) = watch::channel(false);
 		let (_latency, latency) = watch::channel(ui::VoiceLatency::default());
 		let (camera_frames, _camera_frames) = mpsc::sync_channel(1);
 		let (stream_audio, _stream_audio) = mpsc::sync_channel(8);
@@ -3160,6 +3196,8 @@ mod tests {
 			events,
 			failure: Arc::new(OnceLock::new()),
 			speakers,
+			soundboard_speaking,
+			wire_soundboard_unmuted: false,
 			latency,
 			task,
 			devices: Devices::default(),

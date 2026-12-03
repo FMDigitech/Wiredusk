@@ -802,6 +802,30 @@ impl ClientState {
 			deaf: deafened,
 		}))
 	}
+	/// Builds a gateway mute update that clears `self_mute` while outgoing soundboard audio
+	/// plays without altering `call.muted` or opening local microphone capture.
+	pub fn call_wire_mute_command(&self, unmute_for_soundboard: bool) -> Option<crate::Command> {
+		let call = self.voice.active.as_ref()?;
+		if call.phase == Phase::Failed || (!self.demo && !self.can_call(call.channel)) {
+			return None;
+		}
+		let unmute = unmute_for_soundboard
+			&& !call.deafened
+			&& !call.server_deafened
+			&& !call.server_muted
+			&& (self.demo || self.can_speak(call.channel));
+		let mute = if unmute {
+			false
+		} else {
+			call.muted || (!self.demo && !self.can_speak(call.channel))
+		};
+		Some(crate::Command::Voice(Command::SetMute {
+			channel: call.channel,
+			request: call.request,
+			mute: mute || call.deafened,
+			deaf: call.deafened,
+		}))
+	}
 	pub fn decline_call(&mut self) -> Option<crate::Command> {
 		let channel = self.voice.incoming.take()?;
 		if let Some(state) = self
@@ -2461,6 +2485,23 @@ mod tests {
 			let mute = state.set_call_mute(true, false).unwrap();
 			state.command_rejected(mute);
 			assert!(state.voice.active.as_ref().unwrap().muted);
+			assert!(matches!(
+				state.call_wire_mute_command(true),
+				Some(crate::Command::Voice(Command::SetMute {
+					mute: false,
+					deaf: false,
+					..
+				}))
+			));
+			assert!(state.voice.active.as_ref().unwrap().muted);
+			assert!(matches!(
+				state.call_wire_mute_command(false),
+				Some(crate::Command::Voice(Command::SetMute {
+					mute: true,
+					deaf: false,
+					..
+				}))
+			));
 			assert_eq!(
 				state.voice.active.as_ref().unwrap().phase,
 				Phase::Connecting

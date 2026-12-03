@@ -82,6 +82,8 @@ pub enum Status {
 	Latency(Option<std::time::Duration>),
 	/// Latest active user IDs, zero-padded to the 64-participant limit.
 	Speaking(Box<[u64; 64]>),
+	/// Whether outgoing soundboard audio (or its trailing silence) is currently active on UDP.
+	SoundboardSpeaking(bool),
 }
 
 #[cfg(test)]

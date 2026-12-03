@@ -22,11 +22,51 @@ use std::{
 /// The joined call's queue for clips mixed into its outgoing voice; replaced by each call.
 static CALL_OUTPUT: std::sync::Mutex<Option<SyncSender<discord_voice::soundboard::Clip>>> =
 	std::sync::Mutex::new(None);
+/// Deadline until which an outgoing clip just handed to the voice transport is priming, so the
+/// UI poll can clear `self_mute` before the transport emits `Status::SoundboardSpeaking(true)`.
+static OUTGOING_PRIMING: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+
+const PRIMING_WINDOW: Duration = Duration::from_millis(250);
+
+fn note(level: diagnostics::Level, label: &'static str, reason: &'static str) {
+	diagnostics::record_fields(
+		diagnostics::Category::Call,
+		level,
+		label,
+		&[("reason", reason.into())],
+	);
+}
 
 /// Hands the newest call's soundboard queue to the worker; an ended call's queue just closes.
 pub fn set_call_output(output: SyncSender<discord_voice::soundboard::Clip>) {
 	if let Ok(mut slot) = CALL_OUTPUT.lock() {
 		*slot = Some(output);
+	}
+	clear_outgoing_priming();
+}
+
+/// Clears the outgoing call queue and priming window when voice media stops.
+pub fn clear_call_output() {
+	if let Ok(mut slot) = CALL_OUTPUT.lock() {
+		*slot = None;
+	}
+	clear_outgoing_priming();
+}
+
+pub fn outgoing_priming() -> bool {
+	let Ok(mut slot) = OUTGOING_PRIMING.lock() else {
+		return false;
+	};
+	let active = slot.is_some_and(|until| Instant::now() < until);
+	if !active {
+		*slot = None;
+	}
+	active
+}
+
+pub fn clear_outgoing_priming() {
+	if let Ok(mut slot) = OUTGOING_PRIMING.lock() {
+		*slot = None;
 	}
 }
 
@@ -132,7 +172,7 @@ impl Soundboard {
 			if std::thread::Builder::new()
 				.name("serein-soundboard".into())
 				.spawn(move || {
-					run(&receive, &epoch);
+					run(&receive, &epoch, &ctx);
 					ctx.request_repaint();
 				})
 				.is_err()
@@ -170,6 +210,7 @@ impl Soundboard {
 	pub fn stop(&mut self) {
 		self.epoch.fetch_add(1, Ordering::AcqRel);
 		self.sounding = false;
+		clear_outgoing_priming();
 	}
 }
 impl Drop for Soundboard {
@@ -185,7 +226,7 @@ struct Sounding {
 	_stream: cpal::Stream,
 }
 
-fn run(receive: &mpsc::Receiver<Job>, epoch: &Arc<AtomicU64>) {
+fn run(receive: &mpsc::Receiver<Job>, epoch: &Arc<AtomicU64>, ctx: &eframe::egui::Context) {
 	let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
 		.enable_all()
 		.build()
@@ -232,28 +273,67 @@ fn run(receive: &mpsc::Receiver<Job>, epoch: &Arc<AtomicU64>) {
 		if epoch.load(Ordering::Acquire) != job.epoch {
 			continue;
 		}
+		// Decode once at 48 kHz for the call transport and reuse (resampling only if the local
+		// device rate differs) for local monitoring.
+		let Ok(stereo_48k) = crate::notification_sounds::clip_samples(
+			bytes,
+			48_000,
+			&|| epoch.load(Ordering::Acquire) == job.epoch,
+			MAX_SECONDS,
+		) else {
+			note(
+				diagnostics::Level::Warn,
+				"soundboard decode skipped",
+				"decode-failed-or-cancelled",
+			);
+			continue;
+		};
 		// The call hears it through this device's voice; a full queue skips only that copy.
 		let output = CALL_OUTPUT.lock().ok().and_then(|slot| slot.clone());
-		if let Some(output) = output
-			&& let Ok(stereo) = crate::notification_sounds::clip_samples(
-				bytes,
-				48_000,
-				&|| epoch.load(Ordering::Acquire) == job.epoch,
-				MAX_SECONDS,
-			) {
-			let _ = output.try_send(outgoing_clip(&stereo, job.volume));
+		match output {
+			Some(output) => match output.try_send(outgoing_clip(&stereo_48k, job.volume)) {
+				Ok(()) => {
+					if let Ok(mut slot) = OUTGOING_PRIMING.lock() {
+						*slot = Some(Instant::now() + PRIMING_WINDOW);
+					}
+					ctx.request_repaint();
+				}
+				Err(mpsc::TrySendError::Full(_)) => {
+					note(
+						diagnostics::Level::Warn,
+						"soundboard call output dropped",
+						"queue-full",
+					);
+				}
+				Err(mpsc::TrySendError::Disconnected(_)) => {
+					note(
+						diagnostics::Level::Warn,
+						"soundboard call output dropped",
+						"queue-disconnected",
+					);
+				}
+			},
+			None => {
+				note(
+					diagnostics::Level::Warn,
+					"soundboard call output dropped",
+					"no-call-output",
+				);
+			}
 		}
 		let finished = Arc::new(AtomicBool::new(false));
 		let cancel = epoch.clone();
 		let job_epoch = job.epoch;
 		let opened = crate::notification_sounds::open_with(
 			|rate| {
-				crate::notification_sounds::clip_samples(
-					bytes,
-					rate,
-					&|| cancel.load(Ordering::Acquire) == job_epoch,
-					MAX_SECONDS,
-				)
+				if cancel.load(Ordering::Acquire) != job_epoch {
+					return Err(());
+				}
+				Ok(if rate == 48_000 {
+					stereo_48k
+				} else {
+					crate::notification_sounds::resample_stereo(&stereo_48k, 48_000, rate)
+				})
 			},
 			job.volume,
 			// Each clip has its own cancellation word, so clips never silence one another.

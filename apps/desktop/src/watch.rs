@@ -528,6 +528,7 @@ impl Watch {
 						Status::Ready { .. } => "Stream secured · waiting for video",
 						Status::RemoteAudio
 						| Status::Speaking(_)
+						| Status::SoundboardSpeaking(_)
 						| Status::CameraAvailable(_)
 						| Status::Latency(_) => {
 							return Ok(());
