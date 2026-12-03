@@ -28,9 +28,10 @@ pub const DEFAULT_CHANNEL_BITRATE: u32 = 64_000;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MicrophoneQuality {
 	/// Like Discord's own client: the channel's bitrate, variable, with in-band loss recovery.
-	#[default]
 	Channel,
-	/// Stereo Opus at the 510 kb/s maximum, constant bitrate, without loss recovery.
+	/// Stereo Opus at the 510 kb/s maximum, constant bitrate, without loss recovery. Wiredusk
+	/// keeps it as the default, unlike upstream.
+	#[default]
 	Maximum,
 }
 impl MicrophoneQuality {
@@ -154,8 +155,8 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn microphone_follows_the_channel_unless_maximum() {
-		assert_eq!(MicrophoneQuality::default(), MicrophoneQuality::Channel);
+	fn microphone_defaults_to_maximum_and_can_follow_the_channel() {
+		assert_eq!(MicrophoneQuality::default(), MicrophoneQuality::Maximum);
 		assert_eq!(MicrophoneQuality::Channel.bitrate(None), 64_000);
 		assert_eq!(MicrophoneQuality::Channel.bitrate(Some(96_000)), 96_000);
 		assert_eq!(MicrophoneQuality::Channel.bitrate(Some(1)), 8_000);

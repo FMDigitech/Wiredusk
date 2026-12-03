@@ -2318,10 +2318,10 @@ pub fn debug_mic_preview_check() {
 		view.voice_processing.effective().suppression,
 		model::voice_settings::NoiseSuppression::RnNoise
 	);
-	// Preferences from before the setting follow the channel bitrate.
+	// Preferences from before the setting keep the maximum quality Wiredusk always sent.
 	assert_eq!(
 		view.voice_microphone_quality,
-		model::voice_settings::MicrophoneQuality::Channel
+		model::voice_settings::MicrophoneQuality::Maximum
 	);
 	view.voice_processing.custom.sensitivity_db = Some(-63);
 	view.voice_microphone_quality = model::voice_settings::MicrophoneQuality::Maximum;
