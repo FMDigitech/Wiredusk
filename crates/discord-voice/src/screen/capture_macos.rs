@@ -283,6 +283,7 @@ impl SCStreamOutputTrait for Handler {
 			self.stop.store(true, Ordering::Release);
 			return;
 		};
+		let copy_started = std::time::Instant::now();
 		let Ok(guard) = pixel_buffer.lock(CVPixelBufferLockFlags::READ_ONLY) else {
 			self.stop.store(true, Ordering::Release);
 			return;
@@ -339,6 +340,12 @@ impl SCStreamOutputTrait for Handler {
 			self.stop.store(true, Ordering::Release);
 			return;
 		};
+		// Reading a GPU-resident picture on the CPU can stall WindowServer on drivers whose
+		// surfaces live in VRAM, so the time spent here is worth seeing in the report.
+		crate::diagnostics::share(
+			crate::diagnostics::Share::CaptureCopyUsMax,
+			copy_started.elapsed().as_micros() as u64,
+		);
 		let _ = self.frames.try_send(RawFrame {
 			width,
 			height,
@@ -487,7 +494,12 @@ impl Capture {
 			.with_pixel_format(PixelFormat::BGRA)
 			.with_preserves_aspect_ratio(true)
 			.with_scales_to_fit(true)
-			.with_shows_cursor(settings.cursor)
+			// SEREIN_SHARE_CURSOR=0 leaves the pointer out of the picture, to tell whether
+			// compositing it into each frame is what disturbs the on-screen pointer.
+			.with_shows_cursor(
+				settings.cursor
+					&& std::env::var_os("SEREIN_SHARE_CURSOR").is_none_or(|value| value != "0"),
+			)
 			.with_fps(settings.fps)
 			.with_queue_depth(3);
 		if audio.is_some() {

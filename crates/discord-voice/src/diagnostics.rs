@@ -314,6 +314,8 @@ pub(crate) enum Share {
 	FrameBytesMax,
 	EncodeUsMax,
 	CaptureGapMsMax,
+	/// Slowest capture callback in microseconds: locking and copying one captured picture.
+	CaptureCopyUsMax,
 	/// Encoded frames packetized and queued for sending.
 	Queued,
 	/// Frames dropped while waiting for a keyframe, or while the stream was not secure.
@@ -364,6 +366,7 @@ pub(crate) fn share(event: Share, value: u64) {
 		Share::FrameBytesMax
 		| Share::EncodeUsMax
 		| Share::CaptureGapMsMax
+		| Share::CaptureCopyUsMax
 		| Share::LossMax
 		| Share::DrainMsMax => {
 			slot.fetch_max(value, Ordering::Relaxed);
@@ -752,6 +755,7 @@ fn share_line(share: &[u64; SHARE_SLOTS], window_ms: u64) -> String {
 		frame_bytes_max,
 		encode_us_max,
 		capture_gap_ms_max,
+		capture_copy_us_max,
 		queued,
 		awaiting_keyframe,
 		insecure,
@@ -776,7 +780,7 @@ fn share_line(share: &[u64; SHARE_SLOTS], window_ms: u64) -> String {
 	let tenths = |value: u64| format!("{}.{}", value / 10, value % 10);
 	let kbps = |bytes: u64| bytes.saturating_mul(8) / window;
 	format!(
-		" share: size={width}x{height}@{fps} target_kbps={target_kbps} rate_kbps={rate_kbps} capture_fps={} encoded_fps={} sent_fps={} encoded_kbps={} wire_kbps={} captured={captured} not_ready={not_ready} paced={paced} transport_busy={transport_busy} encoded={encoded} encoder_dropped={encoder_dropped} keyframes={keyframes} keyframe_requests={keyframe_requests} channel_full={channel_full} frame_bytes_max={frame_bytes_max} encode_us_max={encode_us_max} capture_gap_ms_max={capture_gap_ms_max} queued={queued} awaiting_keyframe={awaiting_keyframe} insecure={insecure} rtp_packets={rtp_packets} rtx_packets={rtx_packets} feedback={feedback} nacked={nacked} pli_received={pli_received} stale={stale} loss_max_pct={} drain_ms_max={drain_ms_max} remb_min_kbps={remb_min_kbps}",
+		" share: size={width}x{height}@{fps} target_kbps={target_kbps} rate_kbps={rate_kbps} capture_fps={} encoded_fps={} sent_fps={} encoded_kbps={} wire_kbps={} captured={captured} not_ready={not_ready} paced={paced} transport_busy={transport_busy} encoded={encoded} encoder_dropped={encoder_dropped} keyframes={keyframes} keyframe_requests={keyframe_requests} channel_full={channel_full} frame_bytes_max={frame_bytes_max} encode_us_max={encode_us_max} capture_gap_ms_max={capture_gap_ms_max} capture_copy_us_max={capture_copy_us_max} queued={queued} awaiting_keyframe={awaiting_keyframe} insecure={insecure} rtp_packets={rtp_packets} rtx_packets={rtx_packets} feedback={feedback} nacked={nacked} pli_received={pli_received} stale={stale} loss_max_pct={} drain_ms_max={drain_ms_max} remb_min_kbps={remb_min_kbps}",
 		tenths(per_second(captured)),
 		tenths(per_second(delivered)),
 		tenths(per_second(queued)),
