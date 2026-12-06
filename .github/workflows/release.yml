@@ -90,9 +90,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS Apple Silicon and Intel by default; the scheduled run has no inputs, so it stays
+        # macOS Apple Silicon by default (the Intel runner's SDK cannot build screencapturekit's Metal bridge; Intel packages are built and notarized on an Intel Mac and attached to the release); the scheduled run has no inputs, so it stays
         # on macOS. Pick `all` on a manual run to add the Windows and Linux packages again.
-        os: ${{ fromJSON(inputs.platforms == 'all' && '["macos-latest","macos-15-intel","windows-latest","windows-11-arm"]' || inputs.platforms == 'macos-windows' && '["macos-latest","macos-15-intel","windows-latest"]' || '["macos-latest","macos-15-intel"]') }}
+        os: ${{ fromJSON(inputs.platforms == 'all' && '["macos-latest","windows-latest","windows-11-arm"]' || inputs.platforms == 'macos-windows' && '["macos-latest","windows-latest"]' || '["macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:

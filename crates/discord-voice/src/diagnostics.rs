@@ -291,7 +291,8 @@ pub(crate) enum Share {
 	Captured,
 	/// Pictures captured before the stream was secure, kept only for the local preview.
 	NotReady,
-	/// Pictures skipped to hold the selected frame rate.
+	/// Pictures skipped to hold the selected frame rate. Windows paces at the capture callback.
+	#[cfg_attr(target_os = "windows", allow(dead_code))]
 	Paced,
 	/// Pictures skipped because the transport still held three encoded frames.
 	TransportBusy,
@@ -315,6 +316,8 @@ pub(crate) enum Share {
 	EncodeUsMax,
 	CaptureGapMsMax,
 	/// Slowest capture callback in microseconds: locking and copying one captured picture.
+	/// Only the macOS capture reports it.
+	#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 	CaptureCopyUsMax,
 	/// Encoded frames packetized and queued for sending.
 	Queued,
