@@ -819,6 +819,9 @@ UDP transport. No camera recording or cache is created; the codec is included on
 Video SSRC assignment, H264 selection and opcode 12 announcements follow the
 [public interoperability implementation](https://github.com/dank074/Discord-video-stream/blob/master/src/client/voice/BaseMediaConnection.ts)
 (checked September 11, 2026); these normal-user video extensions remain unofficial and
+live-unverified. A screen share announces its identify and opcode 12 stream as type
+`screen` at the chosen size, frame rate and bitrate, with no Nitro check; the camera keeps
+`video`. A `video` share left viewers on 720p, so whether `screen` lifts it is
 live-unverified. The camera sender has no adaptive
 bitrate or RTP retransmission. Physical
 permission/device behavior, delivery to the official client and network-loss performance

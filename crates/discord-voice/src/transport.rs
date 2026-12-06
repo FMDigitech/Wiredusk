@@ -273,6 +273,25 @@ pub(super) fn stream_video_packet(
 	}
 	Some((rtp, changed))
 }
+/// Stream type Discord's own client announces for a screen share. The webcam keeps `video`;
+/// announcing a share as a webcam left viewers on the camera's fixed 720p picture whatever
+/// quality was chosen, even though the encoder sent the chosen size.
+const SCREEN_STREAM_TYPE: &str = "screen";
+
+/// The opcode 12 stream list of this device's screen share, at the chosen size, frame rate
+/// and bitrate ceiling. Nothing here depends on a Nitro entitlement.
+fn screen_streams(
+	video_ssrc: u32,
+	rtx_ssrc: u32,
+	max_bitrate: u32,
+	settings: &crate::screen::Settings,
+) -> Value {
+	json!([{
+		"type":SCREEN_STREAM_TYPE,"rid":"100","ssrc":video_ssrc,"active":true,"quality":100,
+		"rtx_ssrc":rtx_ssrc,"max_bitrate":max_bitrate,"max_framerate":settings.fps,
+		"max_resolution":{"type":"fixed","width":settings.width,"height":settings.height}
+	}])
+}
 /// Bind every video SSRC of a client announcement (opcode 12) to its user; zero clears them.
 pub(super) fn announce_video(
 	receivers: &mut Receivers,
@@ -294,7 +313,9 @@ pub(super) fn announce_video(
 		sources.push((primary, ssrc(&data["rtx_ssrc"])));
 	}
 	for stream in streams.into_iter().flatten().take(4) {
-		if (stream.get("type").is_none() || stream["type"] == "video")
+		if (stream.get("type").is_none()
+			|| stream["type"] == "video"
+			|| stream["type"] == SCREEN_STREAM_TYPE)
 			&& let Some(value) = ssrc(&stream["ssrc"]).filter(|v| *v != 0)
 		{
 			sources.push((value, ssrc(&stream["rtx_ssrc"])));
@@ -1503,7 +1524,7 @@ async fn run_stream_inner(
 		json!({"op":0,"d":{
 			"server_id":stream_server.to_string(),"user_id":credentials.user.to_string(),
 			"session_id":credentials.session.expose(),"token":credentials.token.expose(),
-			"video":true,"streams":if video.is_some(){vec![json!({"type":"video","rid":"100","quality":100})]}else{vec![]},
+			"video":true,"streams":if video.is_some(){vec![json!({"type":SCREEN_STREAM_TYPE,"rid":"100","quality":100})]}else{vec![]},
 			"max_dave_protocol_version":1
 		}}),
 	)
@@ -1689,7 +1710,7 @@ async fn run_stream_inner(
 					invalidate_stream(&mut video, &mut share_audio);
 					if let Some(video)=&video {
 						if let Some(event)=soundshare_announcement(&mut share_audio,audio_ssrc) {json_send(&mut ws,event).await?;}
-						let streams=json!([{"type":"video","rid":"100","ssrc":video_ssrc,"active":true,"quality":100,"rtx_ssrc":rtx_ssrc,"max_bitrate":video.max_bitrate,"max_framerate":video.settings.fps,"max_resolution":{"type":"fixed","width":video.settings.width,"height":video.settings.height}}]);
+						let streams=screen_streams(video_ssrc,rtx_ssrc,video.max_bitrate,&video.settings);
 						json_send(&mut ws,json!({"op":12,"d":{"audio_ssrc":audio_ssrc,"video_ssrc":video_ssrc,"rtx_ssrc":rtx_ssrc,"streams":streams}})).await?;
 						awaiting_keyframe=true;video.keyframe.store(true, Ordering::Release); video.ready.store(true, Ordering::Release);
 					} else {
@@ -1979,6 +2000,26 @@ async fn run_stream_inner(
 
 #[cfg(test)]
 mod tests {
+	#[test]
+	fn screen_share_announces_its_chosen_size_as_a_screen_stream() {
+		let settings = crate::screen::Settings {
+			source: crate::screen::SourceId::Display(1),
+			width: 3840,
+			height: 2160,
+			fps: 60,
+			cursor: true,
+			audio: false,
+		};
+		let streams = screen_streams(7, 8, 10_000_000, &settings);
+		let stream = &streams[0];
+		assert_eq!(stream["type"], "screen");
+		assert_eq!(stream["ssrc"], 7);
+		assert_eq!(stream["rtx_ssrc"], 8);
+		assert_eq!(stream["max_framerate"], 60);
+		assert_eq!(stream["max_resolution"]["width"], 3840);
+		assert_eq!(stream["max_resolution"]["height"], 2160);
+	}
+
 	use super::*;
 	use crate::video_receive::Receivers;
 	use opus2::Decoder;
