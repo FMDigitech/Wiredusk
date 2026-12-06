@@ -11,6 +11,8 @@ pub mod game_mentions;
 pub mod gifs;
 pub mod guild_creation;
 pub mod guild_folders;
+#[cfg(feature = "transport")]
+pub mod network_bypass;
 pub mod permissions;
 pub mod stickers;
 pub use permissions::ChannelAccess;
@@ -46,6 +48,7 @@ pub mod server_roles;
 pub mod server_settings;
 pub mod slowmode;
 pub mod soundboard;
+pub mod startup_cache;
 pub mod thread_previews;
 mod thread_starter;
 mod threads;
@@ -297,6 +300,13 @@ pub enum Command {
 		request: u64,
 		changes: Option<model::ProfileEdit>,
 	},
+	/// None loads the account's profile in `guild`; Some writes only explicitly changed fields.
+	EditServerProfile {
+		user: Id,
+		guild: Id,
+		request: u64,
+		changes: Option<model::ServerProfileEdit>,
+	},
 	Voice(voice::Command),
 	Soundboard(soundboard::Command),
 	Members {
@@ -405,6 +415,7 @@ impl Startup {
 			data: self,
 			permissions,
 			bytes,
+			cached: false,
 		})
 	}
 	/// Bytes retained by this event for the bounded capacity budget.
@@ -428,6 +439,8 @@ pub struct PreparedStartup {
 	data: Startup,
 	permissions: permissions::Permissions,
 	bytes: usize,
+	/// Read from the local startup copy rather than received from the Gateway.
+	cached: bool,
 }
 impl PreparedStartup {
 	pub fn data(&self) -> &Startup {
@@ -646,6 +659,12 @@ pub enum Event {
 		request: u64,
 		result: Result<Box<UserProfile>, auth::Failure>,
 	},
+	ServerProfileEdited {
+		user: Id,
+		guild: Id,
+		request: u64,
+		result: Result<Box<UserProfile>, auth::Failure>,
+	},
 	Voice(voice::Event),
 	Soundboard(soundboard::Event),
 	ChannelCreated(Channel),
@@ -679,6 +698,9 @@ pub enum Event {
 	DirectPresence(Vec<presence::Update>),
 	/// Guild-scoped presence for DM recipients who are not friends.
 	SharedGuildPresence(Vec<presence::Update>),
+	/// READY and its supplement delivered every direct and shared presence they carry; anyone
+	/// still shown from the startup copy without one is offline.
+	PresenceBootstrapped,
 	MemberPresence {
 		guild: Id,
 		channel: Id,
@@ -876,6 +898,7 @@ pub struct State {
 	/// Device preference for which profile cosmetics are shown and loaded.
 	pub profile_cosmetics: model::CosmeticPreferences,
 	pub own_profile: profile::OwnProfile,
+	pub own_server_profile: profile::OwnServerProfile,
 	pub badge_editor: profile::BadgeEditor,
 	pub invites: invites::Cache,
 	pub invite_join: invites::Join,
@@ -949,6 +972,10 @@ pub struct State {
 	pub history_pending: bool,
 	pub older_exhausted: bool,
 	pub gateway_connected: bool,
+	/// The account shown came from the local startup copy and awaits its live READY.
+	pub cached_startup: bool,
+	/// Statuses shown from the startup copy that no live presence has confirmed yet.
+	pub saved_presences: BTreeSet<Id>,
 	pub revision: u64,
 	pub demo: bool,
 	#[doc(hidden)]
@@ -972,6 +999,17 @@ pub struct MemberChunks {
 impl MemberChunks {
 	fn clear(&mut self) {
 		*self = Self::default();
+	}
+
+	pub(crate) fn set_member_nick(&mut self, user: Id, nick: Option<&str>) {
+		let next = nick.map(str::to_owned);
+		for slot in self.chunks.values_mut().flatten().flatten() {
+			if let MemberSlot::Person(member) = slot
+				&& member.user.id == user
+			{
+				member.nick.clone_from(&next);
+			}
+		}
 	}
 
 	fn slot(&self, index: usize) -> Option<&MemberSlot> {
@@ -1116,6 +1154,7 @@ impl Default for State {
 			profile_cache: Default::default(),
 			profile_cosmetics: Default::default(),
 			own_profile: Default::default(),
+			own_server_profile: Default::default(),
 			badge_editor: Default::default(),
 			invites: Default::default(),
 			invite_join: Default::default(),
@@ -1169,6 +1208,8 @@ impl Default for State {
 			history_pending: false,
 			older_exhausted: false,
 			gateway_connected: false,
+			cached_startup: false,
+			saved_presences: BTreeSet::new(),
 			revision: 0,
 			demo: false,
 			trail: Trail::default(),
@@ -1265,6 +1306,16 @@ impl State {
 		index.get(&id).and_then(|index| self.guilds.get(*index))
 	}
 
+	/// READY named another account than the saved copy on screen. Nothing was sent for the
+	/// copy, so leave its conversation and let READY replace the rest as a first start.
+	fn forget_cached_startup(&mut self) {
+		if self.selected.is_some() {
+			self.arrived_home();
+		}
+		self.timeline.clear();
+		self.user = None;
+		self.cached_startup = false;
+	}
 	pub fn logout(&mut self) {
 		let generation = self.generation.wrapping_add(1);
 		*self = Self {
@@ -2323,6 +2374,16 @@ impl State {
 			self.reject_own_profile(user, request);
 			return;
 		}
+		if let Command::EditServerProfile {
+			user,
+			guild,
+			request,
+			..
+		} = command
+		{
+			self.reject_own_server_profile(user, guild, request);
+			return;
+		}
 		if let Command::BadgeSettings { request, .. } = command {
 			self.apply_badge_settings(
 				request,
@@ -2767,6 +2828,27 @@ impl State {
 				self.status = "Account startup exceeds safe capacity";
 				return;
 			}
+			let cached = startup.cached;
+			if cached
+				&& (self.auth != auth::AuthState::Authenticating
+					|| self.user.is_some()
+					|| self.cached_startup)
+			{
+				// Only a session still waiting for its first READY may show the saved copy.
+				return;
+			}
+			if !cached
+				&& self.cached_startup
+				&& self
+					.user
+					.as_ref()
+					.is_some_and(|shown| shown.id != startup.user.id)
+			{
+				self.forget_cached_startup();
+			}
+			// The live READY's own relationship, gate and presence events follow it; until they
+			// arrive, the saved ones stay on screen instead of flashing empty.
+			let carried = (!cached && self.cached_startup).then(|| self.saved_account_state());
 			let PreparedStartup {
 				data,
 				permissions: prepared,
@@ -2808,6 +2890,16 @@ impl State {
 			}
 			let _ =
 				self.apply_notification_preferences(notifications::Event::Presence(session_dnd));
+			self.cached_startup = cached;
+			if let Some(carried) = carried {
+				self.restore_saved_account_state(carried);
+			}
+			if cached {
+				// Shown, not connected: actions that need the Gateway stay blocked until READY.
+				self.gateway_connected = false;
+				self.status = "Connecting to Discord…";
+				return;
+			}
 			self.apply(Envelope {
 				generation: envelope.generation,
 				event: Event::StartupWarnings(warnings),
@@ -2837,6 +2929,7 @@ impl State {
 			self.local_game_activity = Default::default();
 			self.invalidate_messaging_permissions(None);
 			self.interrupt_own_profile();
+			self.interrupt_own_server_profile();
 		}
 		if let Event::Typing(signal) = &envelope.event {
 			self.observe_typing_at(
@@ -2867,6 +2960,10 @@ impl State {
 			} else {
 				self.direct_presence_lossy = true;
 			}
+			return;
+		}
+		if matches!(envelope.event, Event::PresenceBootstrapped) {
+			self.settle_saved_presences();
 			return;
 		}
 		if let Event::SharedGuildPresence(updates) = &envelope.event {
@@ -3290,6 +3387,15 @@ impl State {
 				self.apply_own_profile(user, request, result);
 				Ok(())
 			}
+			Event::ServerProfileEdited {
+				user,
+				guild,
+				request,
+				result,
+			} => {
+				self.apply_own_server_profile(user, guild, request, result);
+				Ok(())
+			}
 			Event::Profile {
 				user,
 				guild,
@@ -3610,6 +3716,7 @@ impl State {
 			Event::MemberPresence { .. }
 			| Event::DirectPresence(_)
 			| Event::SharedGuildPresence(_)
+			| Event::PresenceBootstrapped
 			| Event::TypingSent(_) => {
 				unreachable!("presence handled before timeline revision")
 			}
@@ -3780,6 +3887,7 @@ impl State {
 				self.server_members_shortcuts.clear();
 				self.group_actions.reset();
 				self.clear_own_profile();
+				self.clear_own_server_profile();
 				self.user = Some(user);
 				self.guilds = guilds;
 				self.channels = channels;
@@ -4482,6 +4590,7 @@ impl State {
 			self.interrupt_gif_favorites();
 			self.invalidate_messaging_permissions(Some(failure));
 			self.interrupt_own_profile();
+			self.interrupt_own_server_profile();
 			self.interrupt_badge_settings();
 			self.local_game_activity = Default::default();
 			self.cancel_message_actions();
@@ -4789,9 +4898,9 @@ impl Event {
 				Self::Invite { code, result } => {
 					code.capacity() + result.as_ref().map_or(0, |embed| embed.bytes())
 				}
-				Self::Profile { result, .. } | Self::ProfileEdited { result, .. } => {
-					result.as_ref().map_or(0, |p| p.bytes())
-				}
+				Self::Profile { result, .. }
+				| Self::ProfileEdited { result, .. }
+				| Self::ServerProfileEdited { result, .. } => result.as_ref().map_or(0, |p| p.bytes()),
 				Self::StreamPreview { result, .. } => result.as_ref().map_or(0, String::capacity),
 				Self::BadgeSettings { result, .. } => result
 					.as_ref()

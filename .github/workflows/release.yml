@@ -13,9 +13,9 @@ on:
         default: nightly
         required: true
       platforms:
-        description: Platforms to build and publish (Windows and Linux builds are still Serein's own)
+        description: Platforms to build and publish (macos-windows adds the Windows x64 installer; all also adds Windows Arm and Linux)
         type: choice
-        options: [macos, all]
+        options: [macos, macos-windows, all]
         default: macos
         required: true
 
@@ -92,7 +92,7 @@ jobs:
       matrix:
         # macOS Apple Silicon and Intel by default; the scheduled run has no inputs, so it stays
         # on macOS. Pick `all` on a manual run to add the Windows and Linux packages again.
-        os: ${{ fromJSON(inputs.platforms == 'all' && '["macos-latest","macos-15-intel","windows-latest","windows-11-arm"]' || '["macos-latest","macos-15-intel"]') }}
+        os: ${{ fromJSON(inputs.platforms == 'all' && '["macos-latest","macos-15-intel","windows-latest","windows-11-arm"]' || inputs.platforms == 'macos-windows' && '["macos-latest","macos-15-intel","windows-latest"]' || '["macos-latest","macos-15-intel"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
@@ -143,15 +143,17 @@ jobs:
       - name: Archive Mac package
         if: runner.os == 'macOS'
         run: ditto -c -k --sequesterRsrc "$PACKAGE_ROOT" "release-assets/$ASSET.zip"
+      - name: Create Mac disk image
+        if: runner.os == 'macOS'
+        run: bash packaging/macos/make-dmg.sh "$PACKAGE_ROOT/Wiredusk.app" "release-assets/$ASSET.dmg"
       - name: Archive Windows package
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           Compress-Archive -Path "$env:PACKAGE_ROOT/*" -DestinationPath "release-assets/$env:ASSET.zip"
           $installer = Get-ChildItem -Path "dist-installer/*-setup.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($installer) {
-            Copy-Item -LiteralPath $installer.FullName -Destination "release-assets/$env:ASSET-Setup.exe"
-          }
+          if (-not $installer) { throw 'The NSIS installer was not built' }
+          Copy-Item -LiteralPath $installer.FullName -Destination "release-assets/$env:ASSET-Setup.exe"
       - uses: actions/upload-artifact@v7.0.1
         with:
           name: ${{ env.ASSET }}
