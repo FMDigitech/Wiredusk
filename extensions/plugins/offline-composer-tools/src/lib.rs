@@ -6,8 +6,8 @@
  * Changed 2026-11-08: safe, user-invoked Rust port for Serein composer actions.
  */
 
-use wiredusk_extension_sdk::{Element, Invocation, Output};
 use url::Url;
+use wiredusk_extension_sdk::{Element, Invocation, Output};
 
 const TRACKING_KEYS: &[&str] = &[
 	"fbclid", "gclid", "dclid", "msclkid", "mc_cid", "mc_eid", "igshid", "ref_src", "spm", "scm",

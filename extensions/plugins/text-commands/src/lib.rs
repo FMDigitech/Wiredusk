@@ -19,8 +19,8 @@
  */
 
 use serde::{Deserialize, Serialize};
-use wiredusk_extension_sdk::{Element, Invocation, MAX_IO_BYTES, Output};
 use std::collections::{BTreeMap, BTreeSet};
+use wiredusk_extension_sdk::{Element, Invocation, MAX_IO_BYTES, Output};
 
 const MAX_RULES: usize = 8;
 const MAX_TAGS: usize = 8;

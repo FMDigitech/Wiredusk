@@ -1,5 +1,5 @@
-use wiredusk_extension_sdk::{Element, Invocation, Output, Theme, ThemePalette, TickInvocation};
 use std::collections::BTreeMap;
+use wiredusk_extension_sdk::{Element, Invocation, Output, Theme, ThemePalette, TickInvocation};
 
 /// Full hue rotation period. The host invokes `tick` at roughly
 /// `extensions::TICK_MIN_INTERVAL_MS` (~250ms / ~4Hz) or slower -- it

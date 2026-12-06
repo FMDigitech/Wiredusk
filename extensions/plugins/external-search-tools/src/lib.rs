@@ -12,10 +12,10 @@
  * later version. See https://www.gnu.org/licenses/gpl-3.0.html.
  */
 use serde::{Deserialize, Serialize};
+use url::Url;
 use wiredusk_extension_sdk::{
 	AppAction, AppOutput, Element, HostEffect, MessageActionInvocation, Output,
 };
-use url::Url;
 
 /// The selected message text and search query are capped before URL construction.
 const MAX_TEXT_BYTES: usize = 1024;

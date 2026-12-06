@@ -1,8 +1,8 @@
+use std::str::FromStr;
 use wiredusk_extension_sdk::{
 	AppInvocation, AppOutput, AppSnapshot, AppView, ChannelSnapshot, Element, HostEffect,
 	Invocation, LocalSettingsPatch, NotificationSettingsPatch, Output,
 };
-use std::str::FromStr;
 
 const VIEWS: &[(&str, AppView)] = &[
 	("friends", AppView::Friends),

@@ -1,9 +1,9 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use wiredusk_extension_sdk::{
 	CustomRichPresence, Element, Invocation, Output, RichPresenceButton, RichPresenceImage,
 	RichPresenceKind, RichPresenceOutput, RichPresenceParty, RichPresenceTimer, RichPresenceUpdate,
 };
-use std::collections::BTreeMap;
 
 const FIELDS: &[(&str, &str)] = &[
 	("application-id", "Application ID"),
