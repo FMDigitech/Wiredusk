@@ -125,7 +125,12 @@ if (mode === 'plan') {
   if (channel === 'nightly') {
     // Nightlies do not create stable tags or version commits that consume production changes.
     if (!resumed) {
-      writeFileSync('target/release-notes.md', plan.notes);
+      // GitHub rejects release bodies over 125,000 characters; a repository without an earlier
+      // release lists its whole history, so cut at a line break and point to the history.
+      const limit = 120_000;
+      const notes = plan.notes.length <= limit ? plan.notes
+        : `${plan.notes.slice(0, plan.notes.lastIndexOf('\n', limit))}\n\n_Release notes shortened: the full history is in the repository._\n`;
+      writeFileSync('target/release-notes.md', notes);
       const assets = readdirSync('release-assets')
         .map(name => `release-assets/${name}`);
       execFileSync('gh', ['release', 'create', plan.gitTag, ...assets,
